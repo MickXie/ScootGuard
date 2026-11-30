@@ -48,9 +48,16 @@ arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,CDCOnBoo
 
 ```bash
 cd platform
-python3 -m venv .venv && .venv/bin/pip install acmecse anthropic requests
+python3 -m venv .venv && .venv/bin/pip install acmecse anthropic requests pyserial
 cp secrets.env.example secrets.env   # 選填：Anthropic API key、Telegram token
 ./start.sh
 ```
 
 沒有 API key 時會改用本機 Claude Code（`claude -p`）產生警報，兩者都沒有就用內建模板。
+
+## 展示用腳本
+
+```bash
+./flash.sh      # 改過 secrets.h 後重新燒錄
+./test.sh       # 觸發一次警報並顯示板子回應（s 狀態、f 找車、w 掃描 Wi-Fi、h 測連線）
+```
