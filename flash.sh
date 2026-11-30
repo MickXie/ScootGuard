@@ -2,7 +2,7 @@
 # 重新編譯並燒錄節點韌體（改過 ScootGuard_Node/secrets.h 之後執行）
 # 用法：./flash.sh
 cd "$(dirname "$0")"
-PORT=$(ls /dev/cu.usbmodem* 2>/dev/null | head -1)
+PORT=$(print -l /dev/cu.usbmodem*(N) | head -1)
 if [ -z "$PORT" ]; then
   echo "✗ 找不到板子：USB 線有接好嗎？"
   exit 1
