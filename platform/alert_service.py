@@ -10,6 +10,7 @@
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import threading
@@ -50,6 +51,7 @@ tg_chat_id = os.environ.get("TELEGRAM_CHAT_ID", "") or (
     CHAT_ID_FILE.read_text().strip() if CHAT_ID_FILE.exists() else ""
 )
 llm = anthropic.Anthropic() if os.environ.get("ANTHROPIC_API_KEY") else None
+BIND_CODE = f"{secrets.randbelow(1_000_000):06d}"  # 每次啟動產生的一次性綁定碼
 
 
 # ---------------- oneM2M ----------------
@@ -213,9 +215,11 @@ def tg_poll_loop() -> None:
             if not chat or not text:
                 continue
             if not tg_chat_id:
-                tg_chat_id = chat
-                CHAT_ID_FILE.write_text(chat)
-                tg_send("已綁定這個聊天室，之後的 ScootGuard 警報都會傳到這裡。")
+                # 只接受「/bind 驗證碼」，驗證碼只印在本機終端機，避免陌生人搶先綁定
+                if text == f"/bind {BIND_CODE}":
+                    tg_chat_id = chat
+                    CHAT_ID_FILE.write_text(chat)
+                    tg_send("已綁定這個聊天室，之後的 ScootGuard 警報都會傳到這裡。")
                 continue
             if chat != tg_chat_id:
                 continue
@@ -264,7 +268,8 @@ def handle_event(ev: dict) -> None:
 
 
 def main() -> None:
-    server = ThreadingHTTPServer(("0.0.0.0", LISTEN_PORT), Handler)
+    # IN-CSE 跑在同一台電腦，只接受本機連線，避免同網路的人送假事件
+    server = ThreadingHTTPServer(("127.0.0.1", LISTEN_PORT), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     print(f"[服務] 通知接收：{NOTIFY_URL}")
     llm_mode = ("Claude API " + MODEL) if llm else ("Claude Code CLI（claude -p）" if Path(CLAUDE_CLI).exists() else "模板")
@@ -272,6 +277,8 @@ def main() -> None:
     print(f"[服務] Telegram：{'已設定' if TG_TOKEN else '未設定，只印在終端機'}{'（chat id 已綁定）' if tg_chat_id else ''}")
     setup_cse()
     if TG_TOKEN:
+        if not tg_chat_id:
+            print(f"[Telegram] 請用手機傳「/bind {BIND_CODE}」給你的機器人完成綁定")
         threading.Thread(target=tg_poll_loop, daemon=True).start()
     while True:
         time.sleep(3600)
