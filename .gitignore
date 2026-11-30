@@ -1,0 +1,14 @@
+# 密碼與金鑰（請改用 *.example 範本自己建立）
+ScootGuard_Node/secrets.h
+platform/secrets.env
+platform/.telegram_chat_id
+
+# Python 環境與執行期資料
+platform/.venv/
+platform/data/
+platform/logs/
+platform/events.jsonl
+__pycache__/
+
+# 系統檔
+.DS_Store
