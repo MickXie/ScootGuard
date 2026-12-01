@@ -17,8 +17,8 @@ const int PIN_LRC     = 4;   // MAX98357A LRC
 const int PIN_DIN     = 6;   // MAX98357A DIN
 const int PIN_AMP_SD  = 7;   // MAX98357A SD（HIGH = 開啟）
 const int PIN_LED     = 12;  // 經 330Ω 接 LED 長腳
-const int PIN_GPS_RX  = 17;  // 接 GPS 的 TX
-const int PIN_GPS_TX  = 18;  // 接 GPS 的 RX
+const int PIN_GPS_RX  = 18;  // 接 GPS 的 TX（實測 GPS 的 TX 接在 GPIO 18）
+const int PIN_GPS_TX  = 17;  // 接 GPS 的 RX
 
 const uint8_t MPU_ADDR   = 0x68;
 const int     SAMPLE_RATE = 16000;

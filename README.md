@@ -30,7 +30,7 @@ ESP32-S3 節點 ──Wi-Fi/HTTP──▶ oneM2M IN-CSE（ACME CSE）──訂�
 | MPU6050 SDA / SCL / INT | GPIO 8 / 9 / 10 | 3V3 |
 | MAX98357A BCLK / LRC / DIN / SD | GPIO 5 / 4 / 6 / 7 | 5Vin |
 | LED（經 330Ω） | GPIO 12 | — |
-| NEO-6M GPS TX / RX（選配） | GPIO 17 / 18 | 5Vin |
+| NEO-6M GPS TX / RX（選配） | GPIO 18 / 17（實測 GPS 的 TX 接 18） | 3V3 |
 
 ## 節點韌體
 
