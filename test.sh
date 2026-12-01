@@ -5,6 +5,9 @@
 #       ./test.sh f      播放找車語音
 #       ./test.sh w      掃描附近 Wi-Fi
 #       ./test.sh h      測試節點連得到平台嗎
+#       ./test.sh g      找 GPS（監聽 24 支腳位 5 秒；要燒錄 ScootGuard_HardwareTest 才有這功能）
+#       ./test.sh u      主動詢問 GPS（6 種鮑率；同上）
+#       ./test.sh d      接線診斷（MPU6050、GPS、SW-420；同上）
 cd "$(dirname "$0")"
 CMD=${1:-t}
 
