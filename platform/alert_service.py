@@ -55,9 +55,10 @@ BIND_CODE = f"{secrets.randbelow(1_000_000):06d}"  # 每次啟動產生的一次
 
 
 # ---------------- oneM2M ----------------
-def m2m(method: str, path: str, ty: int | None = None, body: dict | None = None):
+def m2m(method: str, path: str, ty: int | None = None, body: dict | None = None,
+        origin: str = "CAdmin"):
     headers = {
-        "X-M2M-Origin": "CAdmin",
+        "X-M2M-Origin": origin,
         "X-M2M-RI": f"alert{time.time_ns()}",
         "X-M2M-RVI": "3",
         "Accept": "application/json",
@@ -79,8 +80,10 @@ def setup_cse() -> None:
         timeout=5,
     )
     print(f"[oneM2M] 節點 AE：{r.status_code}")
+    # 用節點自己的身分建 container：ACME 只讓建立者寫入，用 CAdmin 建的話節點會被 403 擋下
     for cnt in ("events", "status"):
-        print(f"[oneM2M] container {cnt}：{m2m('POST', f'/cse-in/{NODE}', 3, {'m2m:cnt': {'rn': cnt}}).status_code}")
+        r = m2m("POST", f"/cse-in/{NODE}", 3, {"m2m:cnt": {"rn": cnt}}, origin="CScootGuardNode01")
+        print(f"[oneM2M] container {cnt}：{r.status_code}")
     r = requests.post(
         CSE + "/cse-in",
         headers={
@@ -115,12 +118,44 @@ ALERT_SYSTEM = (
     "你是 ScootGuard 機車防盜系統的警報助理。根據一筆感測事件，用繁體中文寫一則給車主的手機通知，"
     "兩句以內、不超過 60 字：第一句說發生什麼事和嚴重程度，第二句建議車主下一步。"
     "type=vibration 是車被搖晃，type=tipover 是車倒了；level 2 是第一次警報、3 是再犯、4 是持續騷擾。"
-    "tilt_deg 為 -1 代表沒有傾斜資料。不要加表情符號，不要編造事件裡沒有的資訊。"
+    "tilt_deg 為 -1 代表沒有傾斜資料。gps_fix=false 或 lat 為 null 代表沒有即時定位。"
+    "不要寫出經緯度或網址（系統會自動附上地圖連結），不要加表情符號，不要編造事件裡沒有的資訊。"
 )
 QA_SYSTEM = (
     "你是 ScootGuard 機車防盜系統的助理，用繁體中文、簡短回答車主關於自己機車的問題。"
-    "只能根據提供的事件紀錄回答；紀錄裡沒有的就說不知道。"
+    "只能根據提供的事件紀錄和最新狀態回答；紀錄裡沒有的就說不知道。"
+    "不要寫出經緯度或網址（系統會自動附上地圖連結）。"
 )
+
+
+def map_link(d: dict | None) -> str | None:
+    """有座標就回傳 Google 地圖連結；由程式產生，不讓 LLM 自己寫座標，避免編造位置。"""
+    if not d or d.get("lat") is None or d.get("lon") is None:
+        return None
+    return f"https://maps.google.com/?q={d['lat']:.6f},{d['lon']:.6f}"
+
+
+def latest_status() -> dict | None:
+    """讀節點 status container 的最新一筆（la = latest），找車用。"""
+    try:
+        r = m2m("GET", f"/cse-in/{NODE}/status/la")
+        if not r.ok:
+            return None
+        return json.loads(r.json()["m2m:cin"]["con"])
+    except (requests.RequestException, KeyError, ValueError):
+        return None
+
+
+def where_text() -> str:
+    st = latest_status()
+    if st is None:
+        return "還沒收到節點的狀態回報（節點每 60 秒回報一次）。"
+    link = map_link(st)
+    if link is None:
+        return f"節點在線，但 GPS 還沒定位（目前看得到 {st.get('sats_view', 0)} 顆衛星，室內通常定位不到）。"
+    age = st.get("fix_age_s", 0)
+    fresh = "即時位置" if st.get("gps_fix") else f"最後定位位置（{age} 秒前）"
+    return f"機車的{fresh}：\n{link}"
 
 
 CLAUDE_CLI = shutil.which("claude") or str(Path.home() / ".local/bin/claude")
@@ -223,9 +258,16 @@ def tg_poll_loop() -> None:
                 continue
             if chat != tg_chat_id:
                 continue
+            if text in ("/where", "車在哪", "車在哪裡", "我的車在哪"):
+                tg_send(where_text())
+                continue
             events = recent_events()
-            prompt = f"事件紀錄（JSON，每行一筆）：\n{json.dumps(events, ensure_ascii=False)}\n\n車主的問題：{text}"
+            st = latest_status()
+            prompt = (f"最新狀態：{json.dumps(st, ensure_ascii=False)}\n"
+                      f"事件紀錄（JSON，每行一筆）：\n{json.dumps(events, ensure_ascii=False)}\n\n車主的問題：{text}")
             answer = ask_llm(QA_SYSTEM, prompt) or f"目前共有 {len(events)} 筆事件紀錄（LLM 未啟用，無法回答細節）。"
+            if any(k in text for k in ("哪", "位置", "where")) and (link := map_link(st)):
+                answer += f"\n{link}"
             tg_send(answer)
 
 
@@ -264,6 +306,8 @@ def handle_event(ev: dict) -> None:
     if ev.get("level", 0) < 2:
         return
     text = ask_llm(ALERT_SYSTEM, json.dumps(ev, ensure_ascii=False)) or template_alert(ev)
+    if link := map_link(ev):
+        text += f"\n位置：{link}"
     tg_send(text)
 
 

@@ -1,7 +1,8 @@
 // ScootGuard 節點韌體（MVP）
 // 板子：ESP32-S3-N16R8，Arduino ESP32 core 3.x / 4.x
 // 流程：SW-420 偵測震動 → 兩段式判斷 → 播放嚇阻語音 → 送 contentInstance 到 oneM2M IN-CSE
-// 序列埠 115200：t = 模擬警報，f = 找車語音，a = 切換上鎖，s = 狀態
+//       事件和每 60 秒的狀態都附上 GPS 位置（NEO-6M，GPIO 18/17）
+// 序列埠 115200：t = 模擬警報，f = 找車語音，a = 切換上鎖，s = 狀態，g = GPS
 
 #include <WiFi.h>
 #include <HTTPClient.h>
@@ -15,6 +16,7 @@
 const int PIN_VIB = 11, PIN_SDA = 8, PIN_SCL = 9;
 const int PIN_BCLK = 5, PIN_LRC = 4, PIN_DIN = 6, PIN_AMP_SD = 7;
 const int PIN_LED = 12;
+const int PIN_GPS_RX = 18, PIN_GPS_TX = 17;   // GPS 的 TX 接 GPIO 18、RX 接 GPIO 17
 
 // ---- 判斷參數 ----
 const uint32_t ACTIVE_GAP_MS     = 300;    // 300ms 內有震動算「正在晃」
@@ -80,6 +82,78 @@ float tiltDeg() {
   return acosf(constrain(dot / m, -1.0f, 1.0f)) * 180.0f / PI;
 }
 
+// ---------- GPS（NEO-6M，9600 baud，NMEA）----------
+// 只解析兩種句子：$GPRMC（有沒有定位、經緯度）、$GPGGA（衛星數）
+struct {
+  bool fix = false;          // 目前是否定位
+  double lat = 0, lon = 0;   // 最後一次定位的位置（十進位度數）
+  int sats = 0;              // 定位用的衛星數（GGA）
+  int satsView = 0;          // 看得到的衛星數（GSV），室內沒定位時也有數字
+  uint32_t fixMs = 0;        // 最後一次定位的 millis()，0 = 從來沒定位過
+  uint32_t sentences = 0;    // 收到幾句有效的 NMEA（用來判斷 GPS 有沒有接好）
+  uint32_t bytes = 0, badSum = 0;  // 原始位元組數、checksum 錯誤句數（除錯用）
+} gps;
+
+// "2502.1234","N" → 25.035390（NMEA 是「度 + 分」的格式）
+double nmeaToDeg(const String &v, const String &hemi) {
+  if (v.length() < 4) return 0;
+  int dot = v.indexOf('.');
+  int degLen = (dot > 0 ? dot : v.length()) - 2;
+  double d = v.substring(0, degLen).toDouble() + v.substring(degLen).toDouble() / 60.0;
+  return (hemi == "S" || hemi == "W") ? -d : d;
+}
+
+bool nmeaChecksumOk(const String &s) {
+  int star = s.lastIndexOf('*');
+  if (s[0] != '$' || star < 0 || star + 3 > (int)s.length()) return false;
+  uint8_t sum = 0;
+  for (int i = 1; i < star; i++) sum ^= (uint8_t)s[i];
+  return sum == (uint8_t)strtol(s.substring(star + 1, star + 3).c_str(), nullptr, 16);
+}
+
+void parseNmea(const String &s) {
+  if (!nmeaChecksumOk(s)) { gps.badSum++; return; }
+  gps.sentences++;
+  String f[15];
+  int n = 0, start = 0, star = s.lastIndexOf('*');
+  for (int i = 0; i <= star && n < 15; i++)
+    if (s[i] == ',' || i == star) { f[n++] = s.substring(start, i); start = i + 1; }
+  if (f[0].endsWith("RMC") && n >= 7) {
+    gps.fix = f[2] == "A";
+    if (gps.fix) {
+      gps.lat = nmeaToDeg(f[3], f[4]);
+      gps.lon = nmeaToDeg(f[5], f[6]);
+      gps.fixMs = millis();
+    }
+  } else if (f[0].endsWith("GGA") && n >= 8) {
+    gps.sats = f[7].toInt();
+  } else if (f[0].endsWith("GSV") && n >= 4) {
+    gps.satsView = f[3].toInt();
+  }
+}
+
+void pollGps() {
+  static String line;
+  while (Serial1.available()) {
+    char c = Serial1.read();
+    gps.bytes++;
+    if (c == '\n') { if (line.startsWith("$")) parseNmea(line); line = ""; }
+    else if (c != '\r' && line.length() < 100) line += c;
+  }
+}
+
+// 放進事件 / 狀態 JSON 的位置欄位；從來沒定位過就給 null
+String gpsJson() {
+  String j = String("\"gps_fix\":") + (gps.fix ? "true" : "false") + ",\"sats\":" + gps.sats + ",\"sats_view\":" + gps.satsView;
+  if (gps.fixMs) {
+    j += ",\"lat\":" + String(gps.lat, 6) + ",\"lon\":" + String(gps.lon, 6) +
+         ",\"fix_age_s\":" + ((millis() - gps.fixMs) / 1000);
+  } else {
+    j += ",\"lat\":null,\"lon\":null";
+  }
+  return j;
+}
+
 // ---------- oneM2M ----------
 int m2mPost(const String &path, int ty, const String &body) {
   if (WiFi.status() != WL_CONNECTED) return -1;
@@ -111,11 +185,21 @@ String jsonEscape(const String &s) {
   return o;
 }
 
-bool sendEvent(const String &con) {
+bool sendCin(const char *container, const String &con) {
   String body = String("{\"m2m:cin\":{\"cnf\":\"application/json:0\",\"con\":\"") + jsonEscape(con) + "\"}}";
-  int code = m2mPost(String("/cse-in/") + AE_NAME + "/events", 4, body);
-  Serial.printf("  → 送到 IN-CSE：HTTP %d\n", code);
+  int code = m2mPost(String("/cse-in/") + AE_NAME + "/" + container, 4, body);
+  Serial.printf("  → 送到 IN-CSE /%s：HTTP %d\n", container, code);
   return code == 201;
+}
+bool sendEvent(const String &con) { return sendCin("events", con); }
+
+// 定期狀態（找車用）：每 60 秒一筆，只在有連線時送，不暫存（舊位置沒意義）
+void sendStatus() {
+  if (!online()) return;
+  String con = String("{\"armed\":") + (armed ? "true" : "false") + "," + gpsJson() +
+               ",\"tilt_deg\":" + String(tiltDeg(), 0) + ",\"queued\":" + qn +
+               ",\"uptime_s\":" + (millis() / 1000) + "}";
+  sendCin("status", con);
 }
 
 bool online() { return wifiConfigured && WiFi.status() == WL_CONNECTED && cseReady; }
@@ -134,7 +218,7 @@ void raiseEvent(const char *type, int level, float durS, int bursts) {
   float tilt = tiltDeg();
   String con = String("{\"type\":\"") + type + "\",\"level\":" + level +
                ",\"duration_s\":" + String(durS, 1) + ",\"bursts\":" + bursts +
-               ",\"tilt_deg\":" + String(tilt, 0) + ",\"seq\":" + seq +
+               ",\"tilt_deg\":" + String(tilt, 0) + "," + gpsJson() + ",\"seq\":" + seq +
                ",\"uptime_s\":" + (millis() / 1000) + "}";
   Serial.printf("[事件 #%lu] %s\n", (unsigned long)seq, con.c_str());
 
@@ -198,6 +282,9 @@ void setup() {
   mpuOk = Wire.endTransmission() == 0 && readAccel(baseX, baseY, baseZ);
   Serial.printf("MPU6050：%s\n", mpuOk ? "正常（傾倒偵測開啟）" : "讀不到（先略過傾倒偵測）");
 
+  Serial1.setRxBufferSize(2048);  // 播語音時會卡住幾秒，緩衝區大一點才不會漏掉 NMEA
+  Serial1.begin(9600, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
+
   i2s.setPins(PIN_BCLK, PIN_LRC, PIN_DIN);
   i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
 
@@ -206,11 +293,12 @@ void setup() {
   else Serial.println("沒有設定 Wi-Fi：離線展示模式（照樣播語音）");
 
   PLAY(VOICE_ARMED);
-  Serial.println("防盜已啟動。輸入 t 模擬警報、f 找車語音、a 切換上鎖、s 狀態");
+  Serial.println("防盜已啟動。輸入 t 模擬警報、f 找車語音、a 切換上鎖、s 狀態、g GPS");
 }
 
 void loop() {
   uint32_t now = millis();
+  pollGps();
 
   if (Serial.available()) {
     char c = Serial.read();
@@ -241,8 +329,17 @@ void loop() {
                       WiFi.SSID(i) == WIFI_SSID ? "  ← 就是這個" : "");
       Serial.printf("共 %d 個（ESP32-S3 只看得到 2.4GHz）\n", n);
     }
-    if (c == 's') Serial.printf("上鎖 %d｜Wi-Fi %d｜IN-CSE %d｜暫存 %d 筆｜傾斜 %.0f 度\n",
-                                armed, WiFi.status() == WL_CONNECTED, cseReady, qn, tiltDeg());
+    if (c == 's') Serial.printf("上鎖 %d｜Wi-Fi %d｜IN-CSE %d｜暫存 %d 筆｜傾斜 %.0f 度｜GPS %s，看得到 %d 顆\n",
+                                armed, WiFi.status() == WL_CONNECTED, cseReady, qn, tiltDeg(),
+                                gps.fix ? "已定位" : "未定位", gps.satsView);
+    if (c == 'g') {
+      Serial.printf("GPS：%lu bytes、%lu 句 NMEA（checksum 錯 %lu）｜%s｜定位用 %d 顆、看得到 %d 顆\n", (unsigned long)gps.bytes, (unsigned long)gps.sentences, (unsigned long)gps.badSum,
+                    gps.fix ? "已定位" : "未定位", gps.sats, gps.satsView);
+      if (gps.sentences == 0) Serial.println("  完全沒收到資料：檢查 GPS 的 TX 是否接在 GPIO 18");
+      if (gps.fixMs) Serial.printf("  位置 %.6f, %.6f（%lu 秒前）\n  https://maps.google.com/?q=%.6f,%.6f\n",
+                                   gps.lat, gps.lon, (unsigned long)((now - gps.fixMs) / 1000), gps.lat, gps.lon);
+      Serial.printf("  {%s}\n", gpsJson().c_str());
+    }
   }
 
   static uint32_t lastWifiTry = 0;
@@ -251,6 +348,9 @@ void loop() {
     if (WiFi.status() != WL_CONNECTED || !cseReady) connectWifi(3000);
     flushQueue();
   }
+
+  static uint32_t lastStatus = 0;
+  if (now - lastStatus > 60000) { lastStatus = now; sendStatus(); }
 
   if (!armed) return;
   if (now < ignoreUntil) { edgeCount = 0; return; }
