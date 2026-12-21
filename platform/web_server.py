@@ -95,9 +95,22 @@ def made_at(cin: dict) -> float:
     return datetime.strptime(cin["ct"].split(",")[0], "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc).timestamp()
 
 
+_reader: list = []
+
+
+def reader() -> str:
+    """儀表板用車主 App（Owner-App）的身分讀狀態和位置，由 ACP 決定能不能讀。
+    第一次讀不到（例如舊的 CSE 資料庫還沒套用新的 ACP）就改用管理者身分，儀表板不會因此斷線。"""
+    if not _reader:
+        r = svc.m2m("GET", f"/cse-in/{svc.NODE}/status/la", origin=svc.OWNER)
+        _reader.append(svc.OWNER if r.status_code in (200, 404) else "CAdmin")
+        print(f"[oneM2M] 儀表板讀取身分：{'Owner-App（ACP 允許讀取）' if _reader[0] == svc.OWNER else f'管理者（Owner-App 被拒絕：{r.status_code}）'}")
+    return _reader[0]
+
+
 def poll_track() -> None:
     """讀 location container 最新一筆；節點每 10 秒最多送一批，每批的點附有「幾秒前」。"""
-    r = svc.m2m("GET", f"/cse-in/{svc.NODE}/location/la")
+    r = svc.m2m("GET", f"/cse-in/{svc.NODE}/location/la", origin=reader())
     cin = r.json().get("m2m:cin") if r.ok else None
     if not cin or cin["ri"] == node.get("track_ri"):
         return
@@ -112,9 +125,23 @@ def poll_track() -> None:
         store(TRACKS, str(con["id"]), old + fresh)
 
 
+PHONE_PLACE_MAX_S, PHONE_PLACE_MAX_ACC = 30 * 60, 100
+
+
+def phone_place() -> dict | None:
+    """車上 GPS 沒定位時的代替位置：最近 30 分鐘內聽到車子的那支手機，它自己的 GPS 位置（誤差 100 公尺內）。
+    手機聽得到車子的藍牙，代表車子在它 10–30 公尺內。網頁和 Telegram 都會寫清楚是「附近手機的位置」。"""
+    s = relay.sighting
+    if s.get("lat") is None or time.time() - s.get("loc_t", 0) > PHONE_PLACE_MAX_S or (s.get("acc") or 0) > PHONE_PLACE_MAX_ACC:
+        return None
+    return {"lat": s["lat"], "lon": s["lon"], "at": round(s["loc_t"]), "live": False, "src": "phone", "acc": round(s.get("acc") or 0)}
+
+
 def place(st: dict | None) -> dict | None:
-    p = load(PLACE)
-    return {**p, "live": bool(is_online() and st and st.get("gps_fix"))} if p else None
+    p, ph = load(PLACE), phone_place()
+    if p and not (ph and ph["at"] > p["at"]):         # 車上 GPS 的位置比較新，就用車上的
+        return {**p, "live": bool(is_online() and st and st.get("gps_fix")), "src": "gps"}
+    return ph
 
 
 def last_track() -> list | None:
@@ -129,7 +156,7 @@ def poll_loop() -> None:
             turn += 1
             if turn % 3 == 0:
                 poll_track()
-            r = svc.m2m("GET", f"/cse-in/{svc.NODE}/status/la")
+            r = svc.m2m("GET", f"/cse-in/{svc.NODE}/status/la", origin=reader())
             node["cse"] = True
             cin = r.json().get("m2m:cin") if r.ok else None
             if cin and cin["ri"] != node["ri"]:
@@ -138,6 +165,8 @@ def poll_loop() -> None:
                 now = time.time()
                 # 服務剛啟動時讀到的可能是很久以前的狀態，用建立時間判斷
                 node.update(ri=cin["ri"], seen=min(now, made + 1), status=st)
+                if now - made < OFFLINE_AFTER:
+                    battery_check(st)
                 if st.get("gps_fix") and svc.map_link(st):
                     PLACE.write_text(json.dumps({"lat": st["lat"], "lon": st["lon"], "at": round(made)}))
                 if now - made < OFFLINE_AFTER:
@@ -154,6 +183,26 @@ def poll_loop() -> None:
         except (KeyError, ValueError):
             pass
         time.sleep(1)
+
+
+BATT_LOW, BATT_OK = 20, 30     # 低於 20% 通知一次；充回 30% 以上才會再通知
+
+
+def battery_check(st: dict) -> str | None:
+    """提案的替代流程 A4：電量低於 20% 時通知車主充電。只有接了 18650 電池（韌體設 BATT_PIN）才有 batt。
+    回傳送出的通知文字（測試用）。"""
+    b = st.get("batt")
+    if not isinstance(b, (int, float)):
+        return None
+    if b >= BATT_OK:
+        node["batt_warned"] = False
+    if b >= BATT_LOW or node.get("batt_warned"):
+        return None
+    node["batt_warned"] = True
+    text = f"ScootGuard：車上電池剩 {int(b)}%，請記得充電，免得停車時沒電、防盜停止。"
+    threading.Thread(target=svc.tg_send, args=(text,), daemon=True).start()
+    print(f"[電量] {text}")
+    return text
 
 
 def is_online() -> bool:
@@ -195,7 +244,7 @@ def events() -> dict:
     for ev in svc.recent_events(500):
         i = event_id(ev)
         out.append({**ev, "id": i, "map": svc.map_link(ev), "alert": alerts.get(i), "review": reviews.get(i, "pending")})
-    return {"events": out[::-1], "uptime": load(UPTIME), "track": last_track()}
+    return {"events": out[::-1], "uptime": load(UPTIME), "track": last_track(), "sightings": relay.load_sightings()[-200:]}
 
 
 def send_command(cmd: str) -> tuple[int, dict]:

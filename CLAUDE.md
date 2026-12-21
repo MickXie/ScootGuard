@@ -7,8 +7,9 @@
 - 這是公開 repo。`ScootGuard_Node/secrets.h` 和 `platform/secrets.env` 不能 commit；commit 前檢查 diff 有沒有密碼或 token。
 - 不編造數字或測試結果。沒有實測的要寫「未實測」，示意圖要標「示意」。
 - 警報服務（9090）和網頁（8088）只綁 127.0.0.1，不要改成對外開放。手機只能經過 8091（Cloudflare 通道）：轉送不用登入，儀表板要登入碼。
-- `platform/ota/`（韌體檔含 Wi-Fi 密碼和權杖）、`.relay_url`、`.phone_sessions.json`、`.relay_marks.json`、`.login_code`、`.cloudflared.pid`、`ScootGuard_Node/fw_version.h`、`android/local.properties`、`android/**/build/` 不能 commit。
+- `platform/ota/`（韌體檔含 Wi-Fi 密碼和權杖）、`sightings.json`、`.demo_backup/`、`.relay_url`、`.phone_sessions.json`、`.relay_marks.json`、`.login_code`、`.cloudflared.pid`、`ScootGuard_Node/fw_version.h`、`android/local.properties`、`android/**/build/` 不能 commit。
 - 設定了 Wi-Fi 但斷線時，節點只暫存事件、不發聲（使用者的決定）。不要寫「沒網路也會響」。
+- 示範資料（`tools/demo_data.py`）一定要帶 `demo` 標記，網頁和 AI 都要看得出是示範；不能做成看不出來的假紀錄，也不能把別的位置冒充成車上 GPS。GPS 沒定位時用附近手機的位置要寫明來源。
 
 ## 程式
 - `ScootGuard_Node/logic.h`：上鎖、搖晃、移走的判斷，不依賴 Arduino。改了就跑 `c++ -std=c++17 tests/logic_test.cpp -o /tmp/t && /tmp/t`。

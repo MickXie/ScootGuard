@@ -15,6 +15,7 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -51,6 +52,14 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         CookieManager.getInstance().setAcceptCookie(true);
+        // 給儀表板的「找車」：這支手機現在聽到車子的訊號多強（只有這一個數字，沒有其他資料）。只會在自己的平台網址裡開，見下面的 shouldOverrideUrlLoading
+        web.addJavascriptInterface(new Object() {
+            @JavascriptInterface
+            public String rssi() {
+                long at = RelayService.lastRssiAt;
+                return at == 0 ? "null" : "{\"rssi\":" + RelayService.lastRssi + ",\"age_ms\":" + (System.currentTimeMillis() - at) + "}";
+            }
+        }, "ScootGuardApp");
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {

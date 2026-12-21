@@ -195,6 +195,28 @@
 - 節點用 `HWCDC::isPlugged()` 判斷：原生 USB 接著電腦而且有開序列埠，顯示「接電腦（不限）」；否則顯示「行動電源」，從切換那一刻開始算「已用 N 分鐘」。
 - **行動電源的電量讀不到**：USB 不會告訴板子電量，板子也沒有量電壓的電路。
 - 試過把 CPU 降到 80 MHz 省電，結果用電太小，行動電源以為沒接東西，開機約 80 秒就自動關機（2 次）。已改回 240 MHz。
+- **選配 18650 電池**：電池經兩顆 100kΩ 分壓接到 ADC 腳，`secrets.h` 加 `#define BATT_PIN 2`。韌體讀 8 次平均、乘 2 得到電池電壓，用 `logic.h` 的 `battPercent()`（分段直線近似鋰電池放電曲線）換成 %，放在 `status.batt`。平台 `web_server.battery_check()` 低於 20% 傳 Telegram 一次，充回 30% 以上才重新提醒。電路沒接過、未實測。
+
+### 3.9 位置從哪裡來
+
+| 來源 | 什麼時候用 | 網頁怎麼寫 |
+|---|---|---|
+| 車上 GPS（NEO-6M） | 有定位時，最優先 | 「即時位置」或「最後位置」 |
+| 附近手機的位置 | 車上 GPS 沒定位（或比較舊），30 分鐘內有 App 聽到車子，手機自己的誤差 100 公尺內 | 「附近手機的位置（誤差約 N 公尺）」，並說明車子在那支手機約 30 公尺內 |
+| 手機目擊紀錄 | App 每次在新地方看到車子記一筆（30 公尺外或 10 分鐘後），`platform/sightings.json`，最多 500 筆 | 地圖虛線：最近一段（相隔 30 分鐘內）串成路線 |
+
+手機回報的位置平台無法驗證（見第 5 節）。
+
+### 3.10 找車：離手機多遠
+
+儀表板「總覽」「即時監測」的「控制車子」下面有遠近條，依藍牙訊號強度分 5 格（-55／-65／-75／-85 dBm）。訊號來源依序：
+1. 在 App 裡開儀表板時，App 用 `addJavascriptInterface` 提供 `ScootGuardApp.rssi()`：這支手機最近一次聽到車子廣播的強度（8 秒內才算）。只回傳這一個數字。
+2. 配對手機鑰匙時，車子量到的手機訊號（`status.phone_rssi`）。
+3. 最近 60 秒有手機聽到車子時，那支手機回報的強度（`/api/beacon` 的 `rssi`）。
+
+### 3.11 示範資料
+
+`tools/demo_data.py load` 產生模擬 2 週的紀錄（固定亂數，每次一樣），地點是海大校園停車場和基隆市區。事件、警報、誤報標記、軌跡、目擊都帶 `demo` 標記或 `demo-` 開頭的編號；每天的連線時段先備份到 `platform/.demo_backup/`。`clear` 只刪 demo 的部分、還原連線時段。網頁每筆標「示範」，「系統」頁寫出筆數和清除方式；AI 的事件紀錄每行標〔示範〕，回答要註明「含示範資料」。
 
 ## 4. 典型流程
 
@@ -247,7 +269,7 @@
 
 ```bash
 c++ -std=c++17 tests/logic_test.cpp -o /tmp/t && /tmp/t     # 上鎖、搖晃、移走的判斷
-platform/.venv/bin/python tests/platform_test.py           # 警報服務（AI 壞掉也要能通知）
+platform/.venv/bin/python tests/platform_test.py           # 警報服務（AI 壞掉也要能通知）、低電量通知、手機目擊
 platform/.venv/bin/python tests/relay_test.py              # 轉送加密、防重放、登入鎖定、被動轉送廣播（29 項）
 cd android && ./gradlew assembleDebug                      # App（JAVA_HOME 指到 Android Studio 的 jbr）
 cd web && npx tsc --noEmit -p . && npm run build           # 網頁

@@ -235,6 +235,8 @@ td { font-family: var(--num); font-variant-numeric: tabular-nums; }
 .tag { font-size: .8rem; padding: 2px 10px; border-radius: 999px; background: var(--sunken); white-space: nowrap; font-family: var(--font); }
 .tag.confirmed { background: var(--alert-soft); color: var(--alert); font-weight: 600; }
 .tag.false_alarm { background: var(--ok-soft); color: var(--ok); }
+.tag.demo { margin-left: 6px; font-size: .72rem; padding: 1px 8px; background: var(--sunken); color: var(--muted, inherit); font-weight: 500; }
+.demo-note { margin: 0 0 8px; }
 td.when { font-weight: 600; } td.when .ic { color: var(--alert); margin-right: 6px; }
 
 /* 設定 */
@@ -522,6 +524,9 @@ h1, h2, h3, h4 { letter-spacing: 0; }
 .cm-car.live { background: var(--alert); box-shadow: 0 0 0 7px color-mix(in srgb, var(--alert) 26%, transparent), 0 2px 8px rgba(0, 0, 0, .4); }
 .cm-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 12px; font-size: .92rem; } .cm-bar .btn { margin-left: auto; } .cm-bar i.car { display: inline-block; width: 11px; height: 11px; margin-right: 6px; border-radius: 50%; background: var(--alert); }
 .cm-trk { margin-top: 8px; font-size: .92rem; color: var(--ink-2); } .cm-trk i { display: inline-block; width: 18px; height: 5px; margin: 0 6px 2px 0; border-radius: 3px; background: var(--brand); }
+.cm-seen-line { fill: none; stroke: var(--s-lying); stroke-width: 3; stroke-dasharray: 6 6; stroke-linecap: round; }
+.cm-seen { fill: var(--surface); fill-opacity: 1; stroke: var(--s-lying); stroke-width: 3; }
+.cm-trk.seen i { height: 0; border-top: 3px dashed var(--s-lying); background: none; }
 .leaflet-container a { color: var(--brand); } .leaflet-bar a { width: 36px !important; height: 36px !important; line-height: 34px !important; color: var(--ink) !important; }
 @media (max-width: 860px) { .cm.big .cm-map { height: 300px; } }
 
@@ -540,3 +545,11 @@ h1, h2, h3, h4 { letter-spacing: 0; }
 .qr-pick .seg button { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink-2); cursor: pointer; }
 .qr-pick .seg button.on { background: var(--ink); border-color: var(--ink); color: var(--surface); }
 .qr-pick .seg button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+/* 找車：離手機多遠 */
+.near { display: flex; align-items: flex-end; gap: 10px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--sunken); }
+.near b { font-size: 1.05rem; } .near small { color: var(--muted); margin-left: auto; font-size: .8rem; }
+.near.none { display: block; color: var(--muted); font-size: .88rem; }
+.near-bars { display: inline-flex; align-items: flex-end; gap: 3px; }
+.near-bars i { width: 6px; border-radius: 2px; background: var(--line-2); }
+.near-bars i.on { background: var(--brand); }

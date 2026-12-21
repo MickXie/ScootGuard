@@ -112,3 +112,15 @@ struct TrackLog {
     return true;
   }
 };
+
+// ---------- 電量：18650 鋰電池（選配） ----------
+// 電池經 1:1 分壓（兩顆 100kΩ）接到 BATT_PIN，ADC 讀到的是電池電壓的一半。
+// 單顆鋰電池放電曲線：4.2V 滿、3.7V 約剩一半、3.3V 以下就快沒電。用分段直線近似。
+inline int battPercent(int cellMv) {
+  static const int mv[] = {3300, 3500, 3600, 3700, 3800, 3900, 4000, 4100, 4200};
+  static const int pc[] = {0, 8, 18, 40, 58, 70, 80, 90, 100};
+  if (cellMv <= mv[0]) return 0;
+  for (int i = 1; i < 9; i++)
+    if (cellMv <= mv[i]) return pc[i - 1] + (pc[i] - pc[i - 1]) * (cellMv - mv[i - 1]) / (mv[i] - mv[i - 1]);
+  return 100;
+}

@@ -66,5 +66,7 @@ int main() {
   ride(1200, 0.0001); bool inOrder = true; for (int i = 1; i < k.n; i++) inOrder &= k.p[i].t > k.p[i - 1].t;
   check("軌跡：斷線 20 分鐘，不超量、保留起點、順序正確", k.n <= TrackLog::MAX && k.p[0].lat == 25.15 && inOrder && k.p[k.n - 1].t == k.last.t);
   k.stop(); int left = k.n; ride(60, 0.0001); check("軌跡：解鎖後停止，但保留未送出的點", !added && k.n == left);
+  check("電量：4.2V 是 100%、3.3V 以下是 0%", battPercent(4200) == 100 && battPercent(3200) == 0 && battPercent(4300) == 100);
+  check("電量：3.7V 約一半、低於 20% 在 3.6V 附近", battPercent(3700) == 40 && battPercent(3600) == 18 && battPercent(3650) > 18 && battPercent(3650) < 40);
   printf(fails ? "失敗 %d 項\n" : "全部通過\n", fails); return fails;
 }

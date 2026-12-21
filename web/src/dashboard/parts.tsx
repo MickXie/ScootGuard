@@ -123,3 +123,38 @@ export function Tooltip() {
   }, []);
   return <div id="tip" ref={ref} role="tooltip" />;
 }
+
+/* ---------- 找車：車子離手機多遠 ---------- */
+// 藍牙訊號強度換成遠近。門檻參考實測：車子旁邊 -50～-63 dBm、隔一個房間 -71～-87 dBm（ScootGuard_Node/logic.h 的 NEAR_DBM、FAR_DBM）
+declare global { interface Window { ScootGuardApp?: { rssi(): string } } }
+const NEAR = [[-55, "就在旁邊"], [-65, "很近"], [-75, "附近"], [-85, "有點遠"]] as const;
+export function nearText(rssi: number): [number, string] {
+  const i = NEAR.findIndex(([db]) => rssi >= db);
+  return i < 0 ? [1, "很遠"] : [5 - i, NEAR[i][1]];
+}
+/** 從 Android App 拿這支手機現在聽到的車子訊號（App 每次掃到廣播都會更新）；不是在 App 裡開就回傳 null */
+function appRssi(): number | null {
+  try {
+    const r = JSON.parse(window.ScootGuardApp?.rssi() ?? "null") as { rssi: number; age_ms: number } | null;
+    return r && r.age_ms < 8000 ? r.rssi : null;
+  } catch { return null; }
+}
+export function FindNear({ st }: { st: State | null }) {
+  const [mine, setMine] = useState<number | null>(appRssi);
+  useEffect(() => {
+    if (!window.ScootGuardApp) return;
+    const t = setInterval(() => setMine(appRssi()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const key = st?.online && st.status?.phone === "near" ? st.status.phone_rssi ?? null : null;
+  const seen = st?.sighting?.rssi != null && st.sighting.ago_s < 60 ? st.sighting.rssi : null;
+  const [rssi, from] = mine != null ? [mine, "這支手機現在聽到的"] : key != null ? [key, "車子量到配對手機的"] : seen != null ? [seen, `${st!.sighting!.ago_s} 秒前有手機聽到的`] : [null, ""];
+  if (rssi == null) return <p className="near none">{window.ScootGuardApp ? "這支手機現在聽不到車子的藍牙，走近一點或按「讓車子出聲」。" : "在 ScootGuard App 裡打開，或配對手機鑰匙，這裡會顯示車子離你多遠。"}</p>;
+  const [bars, word] = nearText(rssi);
+  return (
+    <div className="near" role="status" aria-label={`車子${word}`}>
+      <span className="near-bars" aria-hidden="true">{[1, 2, 3, 4, 5].map((i) => <i key={i} className={i <= bars ? "on" : ""} style={{ height: `${6 + i * 4}px` }} />)}</span>
+      <b>{word}</b><small>{from}藍牙訊號 {rssi} dBm</small>
+    </div>
+  );
+}

@@ -16,7 +16,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -29,6 +29,7 @@ import web_server
 HERE = Path(__file__).parent
 CSE = "http://127.0.0.1:8080"
 NODE = "ScootGuard-Node-01"
+OWNER_AE, OWNER = "Owner-App", "COwnerApp"     # 車主的 App：儀表板用這個身分讀車子的狀態和位置
 LISTEN_PORT = 9090
 NOTIFY_URL = f"http://127.0.0.1:{LISTEN_PORT}/notify"
 EVENT_LOG = HERE / "events.jsonl"
@@ -84,13 +85,16 @@ def setup_cse() -> None:
     print(f"[oneM2M] 節點 AE：{r.status_code}")
     # 用節點自己的身分建 container：ACME 只讓建立者寫入，用 CAdmin 建的話節點會被 403 擋下
     # mni = 最多保留幾筆，status 每 2 秒一筆，不限制的話資料庫會一直長大
-    for cnt, mni in (("events", None), ("status", 300), ("commands", 50), ("location", 500)):
+    for cnt, mni in (("events", None), ("status", 300), ("commands", 50), ("location", 500), ("voice", 20)):
         limit = {"mni": mni} if mni else {}
         r = m2m("POST", f"/cse-in/{NODE}", 3, {"m2m:cnt": {"rn": cnt, **limit}}, origin="CScootGuardNode01")
         print(f"[oneM2M] container {cnt}：{r.status_code}")
         if r.status_code == 409 and limit:
             m2m("PUT", f"/cse-in/{NODE}/{cnt}", None, {"m2m:cnt": limit}, origin="CScootGuardNode01")
+    r = m2m("POST", "/cse-in", 2, {"m2m:ae": {"rn": OWNER_AE, "api": "Nowner", "rr": False, "srv": ["3"]}}, origin=OWNER)
+    print(f"[oneM2M] Owner-App AE：{r.status_code}（201 = 新建，403 = 已註冊）")
     protect_location()
+    publish_voice()
     r = m2m("POST", "/cse-in", 2, {"m2m:ae": {"rn": "Alert-Service", "api": "Nalert", "rr": True, "srv": ["3"]}}, origin="CAlertService")
     print(f"[oneM2M] Alert-Service AE：{r.status_code}（201 = 新建，403 = 已註冊）")
     m2m("DELETE", f"/cse-in/{NODE}/events/alert-sub")
@@ -105,8 +109,10 @@ def protect_location() -> None:
     沒有權杖的人會先被擋下（401）；有權杖但身分不對的，由這裡擋下（403）。
     限制：HTTP 沒有加密，同一個 Wi-Fi 上能側錄封包的人仍可能拿到權杖。正式使用要加上 TLS。
     """
-    who = {"acr": [{"acor": ["CAdmin", "CScootGuardNode01"], "acop": 63}]}
-    m2m("POST", "/cse-in", 1, {"m2m:acp": {"rn": "acpOwner", "pv": who, "pvs": who}})
+    # 車主的 App（Owner-App，儀表板用它的身分讀）只能讀（acop 2 = RETRIEVE），節點和管理者全部權限
+    who = {"acr": [{"acor": ["CAdmin", "CScootGuardNode01"], "acop": 63}, {"acor": [OWNER], "acop": 2}]}
+    if m2m("POST", "/cse-in", 1, {"m2m:acp": {"rn": "acpOwner", "pv": who, "pvs": who}}).status_code == 409:
+        m2m("PUT", "/cse-in/acpOwner", None, {"m2m:acp": {"pv": who}})     # 舊版建的 ACP 沒有 Owner-App，補上
     r = m2m("GET", "/cse-in/acpOwner")
     if not r.ok:
         print(f"[oneM2M] 位置權限設定失敗：{r.status_code}")
@@ -114,6 +120,22 @@ def protect_location() -> None:
     ri = r.json()["m2m:acp"]["ri"]
     codes = [m2m("PUT", f"/cse-in/{NODE}/{c}", None, {"m2m:cnt": {"acpi": [ri]}}, origin="CScootGuardNode01").status_code for c in ("location", "status", "events")]
     print(f"[oneM2M] 位置權限（ACP）：{codes}（200 = 已套用）")
+
+
+def publish_voice() -> None:
+    """把車上語音包的內容寫進 voice container：哪幾句、哪三種風格。語音本身燒在韌體裡，換語音用遠端更新。
+    同一份內容不重複寫。"""
+    def tsv(name: str) -> dict:
+        f = HERE.parent / "voice_src" / name
+        rows = [l.split("\t", 1) for l in f.read_text(encoding="utf-8").splitlines() if "\t" in l] if f.exists() else []
+        return {k.strip(): v.strip() for k, v in rows}
+    pack = {"type": "voice_pack", "lines": tsv("lines.tsv"), "styles": tsv("styles.tsv")}
+    r = m2m("GET", f"/cse-in/{NODE}/voice/la", origin="CScootGuardNode01")
+    if r.ok and json.loads(r.json()["m2m:cin"]["con"]) == pack:
+        print("[oneM2M] 語音包（voice）：沒有變")
+        return
+    r = m2m("POST", f"/cse-in/{NODE}/voice", 4, {"m2m:cin": {"con": json.dumps(pack, ensure_ascii=False)}}, origin="CScootGuardNode01")
+    print(f"[oneM2M] 語音包（voice）：{r.status_code}（{len(pack['lines'])} 句＋{len(pack['styles'])} 句風格語音）")
 
 
 # ---------------- 風險 ----------------
@@ -174,7 +196,7 @@ QA_SYSTEM = (
     "不要出現程式欄位名稱或英文代號（例如 armed、level、tilt_deg），改用一般人的說法。"
     "type：vibration 是被搖晃，tipover 是傾倒，moved 是離開停車位置，test 是車主自己按的測試，不算有人動車。"
     "level：1 只是輕碰，2 是第一次警報，3 是再犯，4 是持續騷擾。不要猜測是誰或為什麼。"
-    "事件紀錄已經整理成中文，每行一筆、由舊到新；標「車主標記：誤報」的不算有人動車，標「模擬」的是測試資料。"
+    "事件紀錄已經整理成中文，每行一筆、由舊到新；標「車主標記：誤報」的不算有人動車，標「模擬」的是測試資料；標「示範」的是展示用的模擬紀錄：照一般紀錄計算和回答，但回答最後要用括號註明「含示範資料」。"
     "不要寫出經緯度或網址（系統會自動附上地圖連結）。"
 )
 
@@ -208,7 +230,7 @@ def events_text(events: list[dict]) -> str:
             if (e.get("tilt_deg") or -1) >= 0:
                 parts.append(f"傾斜 {e['tilt_deg']} 度")
         mark = {"false_alarm": "車主標記：誤報", "confirmed": "車主標記：真的有人"}.get(reviews.get(str(e.get("id"))))
-        parts += [f"〔{mark}〕" if mark else "", "〔模擬〕" if e.get("sim") else ""]
+        parts += [f"〔{mark}〕" if mark else "", "〔模擬〕" if e.get("sim") else "", "〔示範〕" if e.get("demo") else ""]
         out.append("　".join(p for p in parts if p))
     return "\n".join(out) or "（沒有紀錄）"
 
@@ -229,6 +251,10 @@ def where_text() -> str:
     if st is None:
         return "還沒收到節點的狀態回報（節點每 2 秒回報一次）。"
     link = map_link(st)
+    if link is None and (ph := web_server.phone_place()):
+        mins = max(0, round((time.time() - ph["at"]) / 60))
+        return (f"車上 GPS 還沒定位。{mins} 分鐘前有裝 App 的手機在車子旁邊聽到它，"
+                f"這是那支手機的位置（誤差約 {ph['acc']} 公尺，車子在它 30 公尺內）：\n{map_link(ph)}")
     if link is None:
         return f"節點在線，但 GPS 還沒定位（目前看得到 {st.get('sats_view', 0)} 顆衛星，室內通常定位不到）。"
     age = st.get("fix_age_s", 0)
@@ -557,13 +583,33 @@ def tg_control(text: str, sent_at: float) -> str | None:
     return "指令已送出，但 15 秒內沒有收到車子的回報，請再確認一次。"
 
 
+def counts_text(events: list[dict]) -> str:
+    """程式先算好次數給 AI 直接用，AI 自己數幾十行很容易數錯。
+    算進去的：真的有人動車的警報（搖晃、傾倒、移走），不含測試、車主標的誤報、〔模擬〕測試資料。"""
+    reviews = web_server.load(web_server.REVIEWS)
+    real = [e for e in events if e.get("type") != "test" and not e.get("sim") and e.get("level", 0) >= 2
+            and reviews.get(str(e.get("id"))) != "false_alarm"]
+    now = datetime.now()
+    def n(days_from: int, days_to: int) -> int:
+        lo, hi = (now - timedelta(days=days_from)).strftime("%Y-%m-%d"), (now - timedelta(days=days_to)).strftime("%Y-%m-%d")
+        return sum(lo <= e["received_at"][:10] <= hi for e in real)
+    monday = now - timedelta(days=now.weekday())
+    week = sum(e["received_at"][:10] >= monday.strftime("%Y-%m-%d") for e in real)
+    demo = any(e.get("demo") for e in real)
+    return (f"統計（程式算好的，問次數時直接用這些數字；不含測試、誤報、模擬）：今天 {n(0, 0)} 次，昨天 {n(1, 1)} 次，"
+            f"這週（{monday:%m/%d} 星期一起）{week} 次，最近 7 天 {n(6, 0)} 次，再前 7 天 {n(13, 7)} 次，夜間（22–6 點）最近 7 天 "
+            f"{sum(e['received_at'][:10] >= (now - timedelta(days=6)).strftime('%Y-%m-%d') and (int(e['received_at'][11:13]) >= 22 or int(e['received_at'][11:13]) < 6) for e in real)} 次。"
+            + ("其中包含示範資料。" if demo else ""))
+
+
 def answer(text: str) -> dict:
     """回答車主的問題（Telegram 和網頁共用）；位置連結由程式附上。"""
     if text.strip(" ?？。") in ("/where", "車在哪", "車在哪裡", "我的車在哪", "我的車在哪裡"):
         return {"text": where_text(), "by": "system"}
-    events, st = recent_events(), latest_status()
+    since = (datetime.now() - timedelta(days=14)).strftime("%Y-%m-%d")    # 「這週」「上週」都要看得到
+    events, st = [e for e in recent_events(400) if str(e.get("received_at", "")) >= since], latest_status()
     prompt = (f"現在時間：{datetime.now():%Y-%m-%d %H:%M}\n最新狀態：{json.dumps(no_coords(st), ensure_ascii=False)}\n"
-              f"事件紀錄：\n{events_text(events)}\n\n車主的問題：{text}")
+              f"{counts_text(events)}\n事件紀錄：\n{events_text(events)}\n\n車主的問題：{text}")
     name = ai_name()
     out = ask_llm(QA_SYSTEM, prompt)
     if out is None:

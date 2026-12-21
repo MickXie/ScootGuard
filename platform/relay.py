@@ -13,6 +13,7 @@
 import base64
 import hashlib
 import json
+import math
 import mimetypes
 import os
 import re
@@ -229,6 +230,40 @@ BEACON_LEN = 21
 sighting: dict = {}                     # 最後一次有手機看到車子：時間、手機位置、車子回報的旗標
 beacon_stats = {"count": 0}
 
+# 目擊紀錄：每次有手機在新的地方看到車子，就記一筆 [時間, 緯度, 經度, 誤差公尺]，串起來就是車子被移走的路線。
+# 同一個地方（30 公尺內）10 分鐘只記一筆，最多留 500 筆。示範資料多一個第 5 欄 "demo"（tools/demo_data.py）。
+SIGHTINGS = HERE / "sightings.json"
+SIGHT_KEEP, SIGHT_SAME_M, SIGHT_SAME_S = 500, 30, 600
+
+
+def meters(a: tuple[float, float], b: tuple[float, float]) -> float:
+    la1, lo1, la2, lo2 = map(math.radians, (*a, *b))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 6371000 * 2 * math.asin(math.sqrt(h))
+
+
+def load_sightings() -> list:
+    try:
+        d = json.loads(SIGHTINGS.read_text())
+        return d if isinstance(d, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def add_sighting(t: float, lat: float, lon: float, acc: float | None) -> bool:
+    """記一筆目擊；和上一筆是同一個地方、又不到 10 分鐘就不記。回傳有沒有記。"""
+    with _mlock:
+        rows = load_sightings()
+        real = [r for r in rows if len(r) < 5]
+        if real and t - real[-1][0] < SIGHT_SAME_S and meters((real[-1][1], real[-1][2]), (lat, lon)) < SIGHT_SAME_M:
+            return False
+        rows.append([round(t), round(lat, 6), round(lon, 6), round(acc) if acc is not None else None])
+        rows.sort(key=lambda r: r[0])
+        tmp = SIGHTINGS.with_suffix(".tmp")
+        tmp.write_text(json.dumps(rows[-SIGHT_KEEP:]))
+        tmp.replace(SIGHTINGS)
+        return True
+
 
 def open_beacon(k: bytes, data: bytes) -> tuple[int, int, bytes] | None:
     """驗證並解開廣播封包，回傳（開機編號, 計數, 4 bytes 明文）；不對就回傳 None。"""
@@ -277,8 +312,14 @@ def handle_beacon(body: dict) -> dict | None:
         lat, lon = _num(body.get("lat"), -90, 90), _num(body.get("lon"), -180, 180)
         sighting.update(t=time.time(), armed=bool(flags & 1), wifi=bool(flags & 2), net_off=bool(flags & 4),
                         alarm=bool(flags & 8), queued=queued, mins=None if mins == 255 else mins)
+        rssi = _num(body.get("rssi"), -127, 0)
+        if rssi is not None:
+            sighting["rssi"] = round(rssi)
         if lat is not None and lon is not None:   # 這支手機沒給位置時，保留上一次的位置
-            sighting.update(lat=lat, lon=lon, acc=_num(body.get("acc"), 0, 100000), loc_t=time.time())
+            acc = _num(body.get("acc"), 0, 100000)
+            sighting.update(lat=lat, lon=lon, acc=acc, loc_t=time.time())
+            if acc is None or acc <= 200:         # 誤差太大的位置不放進軌跡
+                add_sighting(time.time(), lat, lon, acc)
     # 車子自己連得到平台就不用麻煩手機；連不到時，有事件要送或有指令還沒到才叫手機連過去
     if flags & 2:
         return {"connect": False}

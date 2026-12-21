@@ -41,3 +41,5 @@ android/app/build/
 android/local.properties
 platform/.login_code
 platform/.cloudflared.pid
+platform/sightings.json
+platform/.demo_backup/

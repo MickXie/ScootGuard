@@ -63,6 +63,17 @@ void IRAM_ATTR onVib() { lastEdgeMs = millis(); }
 #ifndef CSE_MDNS
 #define CSE_MDNS ""
 #endif
+// 選配 18650 電池：在 secrets.h 加 #define BATT_PIN 2（電池經兩顆 100kΩ 分壓接到 GPIO 2）。沒定義就不回報電量
+#ifdef BATT_PIN
+int battPct() {
+  uint32_t sum = 0;
+  for (int i = 0; i < 8; i++) sum += analogReadMilliVolts(BATT_PIN);
+  return battPercent(sum / 8 * 2);
+}
+#define BATT_JSON (",\"batt\":" + String(battPct()))
+#else
+#define BATT_JSON String("")
+#endif
 String cseHost = CSE_HOST;         // 連不到時會用 CSE_MDNS 重新找
 int cseFails = 0;                  // 連續失敗次數，3 次就當作平台離線
 String lastCmd = "";               // 最後執行的指令編號，回報給網頁確認
@@ -368,7 +379,7 @@ String statusJson(bool compact) {
              ",\"auto\":" + (autoOn ? "true" : "false") + ",\"lock_by\":\"" + lockBy + "\"" +
              ",\"phone\":\"" + (phone.isPairing() ? "pairing" : !phone.paired() ? "none" : phone.present() ? "near" : "away") + "\"" +
              ",\"power\":\"" + (onPc ? "pc" : "usb") + "\",\"power_min\":" + ((millis() - usbPowerSince) / 60000) +
-             ",\"helpers\":" + phone.helpers() + ",\"net_off\":" + (netOff ? "true" : "false") + ",\"uptime_s\":" + (millis() / 1000);
+             ",\"helpers\":" + phone.helpers() + ",\"net_off\":" + (netOff ? "true" : "false") + ",\"uptime_s\":" + (millis() / 1000) + BATT_JSON;
   if (compact) return j + ",\"gps_fix\":" + (gps.fix ? "true" : "false") + (gps.fixMs ? ",\"lat\":" + String(gps.lat, 6) + ",\"lon\":" + String(gps.lon, 6) : String("")) + "}";
   return j + "," + gpsJson() + ",\"rssi\":" + WiFi.RSSI() + ",\"mot\":[" + mot + "],\"thr\":" + String(SENS_G[sens], 2) +
          ",\"night\":" + (night ? "true" : "false") + ",\"tracking\":" + (track.on ? "true" : "false") +

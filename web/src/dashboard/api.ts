@@ -3,25 +3,27 @@ export type NodeStatus = {
   armed: boolean; gps_fix: boolean; sats: number; sats_view: number; lat: number | null; lon: number | null; fix_age_s?: number;
   tilt_deg: number; queued: number; thr?: number; sens?: number; vol?: number; style?: number; tracking?: boolean; auto?: boolean; lock_by?: "manual" | "phone" | "boot";
   phone?: "none" | "pairing" | "near" | "away"; phone_rssi?: number | null; rssi?: number; last_cmd?: string; uptime_s: number;
-  power?: "pc" | "usb"; power_min?: number; helpers?: number; net_off?: boolean; via?: "relay"; fw?: string; ota?: string; cpu_mhz?: number;
+  power?: "pc" | "usb"; power_min?: number; batt?: number; helpers?: number; net_off?: boolean; via?: "relay"; fw?: string; ota?: string; cpu_mhz?: number;
 };
 export type Secret = "deepseek" | "anthropic" | "telegram";
 export type State = {
-  platform: boolean; online: boolean; link?: "wifi" | "relay" | "phone" | null; age_s: number | null; status: NodeStatus | null; map: string | null; place?: { lat: number; lon: number; at: number; live: boolean } | null;
+  platform: boolean; online: boolean; link?: "wifi" | "relay" | "phone" | null; age_s: number | null; status: NodeStatus | null; map: string | null; place?: { lat: number; lon: number; at: number; live: boolean; src?: "gps" | "phone"; acc?: number } | null;
   trace: [number, number, number][];           // [幾秒前（負數）, 0.5 秒內的最大搖晃幅度（g）, 傾斜角]
   llm: string | null; llm_ok: boolean; llm_note?: string; telegram: boolean;
   keys?: Record<Secret, boolean>; tg_bind?: { cmd: string; url: string | null } | null;
   phone?: { code: string; apk?: boolean };
   phone_near?: boolean;
-  sighting?: { ago_s: number; armed: boolean; wifi: boolean; net_off: boolean; alarm: boolean; queued: number; mins: number | null; lat?: number; lon?: number; acc?: number | null } | null;
+  sighting?: { ago_s: number; armed: boolean; wifi: boolean; net_off: boolean; alarm: boolean; queued: number; mins: number | null; lat?: number; lon?: number; acc?: number | null; rssi?: number } | null;
   relay?: { url: string | null; ago_s: number | null; count: number }; fw?: { sha256: string; size: number; built: number } | null;
 };
 export type Review = "pending" | "confirmed" | "false_alarm";
 export type Ev = {
   id: string; type: string; level: number; duration_s: number; bursts: number; tilt_deg: number; seq: number; received_at: string;
-  map: string | null; alert: { text: string; by: "llm" | "template"; ai?: string | null; notified: boolean; risk?: "低" | "中" | "高"; why?: string[] } | null; review: Review;
+  demo?: boolean; map: string | null; alert: { text: string; by: "llm" | "template"; ai?: string | null; notified: boolean; risk?: "低" | "中" | "高"; why?: string[] } | null; review: Review;
 };
-export type Log = { events: Ev[]; uptime: Record<string, number[]>; track?: [number, number, number][] | null };
+/** 手機目擊：[時間（秒）, 緯度, 經度, 誤差公尺, "demo"（示範資料才有）] */
+export type Sight = [number, number, number, number | null, string?];
+export type Log = { events: Ev[]; uptime: Record<string, number[]>; track?: [number, number, number][] | null; sightings?: Sight[] };
 export type Command = "find" | "arm" | "disarm" | "test" | "pair" | "unpair" | "auto_on" | "auto_off" | "net_off" | "net_on" | `sens_${0 | 1 | 2}` | `vol_${0 | 1 | 2}` | `style_${0 | 1 | 2}`;
 
 export const api = <T,>(p: string): Promise<T> => fetch(p, { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); });
@@ -51,7 +53,7 @@ export const lockWhy = (s: NodeStatus) => {
 };
 
 /** 供電：接電腦沒有電量問題；行動電源或充電器讀不到剩幾 %，只能說用了多久 */
-export const powerText = (s: NodeStatus) => !s.power ? "—" : s.power === "pc" ? "接電腦（不限）"
+export const powerText = (s: NodeStatus) => s.batt != null ? `電池 ${s.batt}%${s.batt < 20 ? "，請充電" : ""}` : !s.power ? "—" : s.power === "pc" ? "接電腦（不限）"
   : `行動電源，已用 ${(s.power_min ?? 0) < 60 ? `${s.power_min ?? 0} 分鐘` : `${Math.floor((s.power_min ?? 0) / 60)} 小時 ${(s.power_min ?? 0) % 60} 分`}`;
 /** 這筆狀態怎麼送來的 */
 export const linkText = (s: NodeStatus, link?: State["link"]) =>

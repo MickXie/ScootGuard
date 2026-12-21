@@ -109,5 +109,26 @@ check("軌跡：接在後面、時間遞增、丟掉不合理座標", [p[1] for 
 w.node["track_ri"] = None; batch("2", [[25.152, 121.77, 0]])
 check("軌跡：服務重開後不重複加", len(w.last_track()) == 3)
 
+# 電量低通知（A4）
+w.node["batt_warned"] = False
+a.tg_send = lambda t: sent.append(t) or True
+check("電量：沒接電池（沒有 batt）不通知", w.battery_check({"armed": True}) is None)
+check("電量：50% 不通知", w.battery_check({"batt": 50}) is None)
+check("電量：低於 20% 通知一次", "19%" in (w.battery_check({"batt": 19}) or "") and w.battery_check({"batt": 15}) is None)
+w.battery_check({"batt": 25})
+check("電量：只充到 25% 不重新通知", w.battery_check({"batt": 18}) is None)
+w.battery_check({"batt": 35})
+check("電量：充回 30% 以上，之後低電量會再通知", w.battery_check({"batt": 19}) is not None)
+
+# 目擊紀錄串成軌跡
+import relay as r  # noqa: E402
+r.SIGHTINGS = tmp / "sightings.json"
+t0 = 1_800_000_000
+r.add_sighting(t0, 25.15, 121.77, 10)
+check("目擊：同一個地方 10 分鐘內只記一筆", not r.add_sighting(t0 + 60, 25.15005, 121.77, 10))
+check("目擊：移動超過 30 公尺就記", r.add_sighting(t0 + 90, 25.151, 121.77, 10))
+check("目擊：同一個地方過了 10 分鐘再記", r.add_sighting(t0 + 800, 25.151, 121.77, 10))
+check("目擊：照時間排序", [x[0] for x in r.load_sightings()] == [t0, t0 + 90, t0 + 800])
+
 print(f"失敗 {fails} 項" if fails else "全部通過")
 sys.exit(bool(fails))

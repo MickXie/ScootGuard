@@ -76,7 +76,7 @@ export function App() {
           {page === "alerts" && <AlertsPage log={log} reload={reload} />}
           {page === "week" && <WeekPage log={log} />}
           {page === "ask" && <AskPage st={st} msgs={msgs} setMsgs={setMsgs} />}
-          {page === "system" && <SystemPage st={st} big={big} setBig={setBig} />}
+          {page === "system" && <SystemPage st={st} log={log} big={big} setBig={setBig} />}
         </section></main>
       </div>
       <nav className="tabbar" aria-label="分頁">{links(true)}</nav>

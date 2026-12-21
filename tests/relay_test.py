@@ -38,6 +38,7 @@ relay.svc = SimpleNamespace(m2m=m2m, NODE="ScootGuard-Node-01", CSE_TOKEN="abc")
 relay.web = SimpleNamespace(is_online=lambda: False, node={"status": None})
 relay.key = k
 relay.MARKS = Path(tempfile.mkdtemp()) / "marks.json"   # 不動到真的記錄檔
+relay.SIGHTINGS = relay.MARKS.parent / "sightings.json"
 
 ev = {"k": "e", "b": 7, "n": 3, "e": {"type": "vibration", "level": 2, "seq": 3}}
 out = relay.handle(relay.seal(k, json.dumps(ev).encode()))

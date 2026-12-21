@@ -3,18 +3,27 @@ import { useEffect, useRef, useState } from "react";
 import * as L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Icon } from "../shared/Icon";
-import { ago, type Log, type State } from "./api";
+import { ago, type Log, type Sight, type State } from "./api";
 
 const TAIWAN: L.LatLngTuple = [23.75, 121];
 const meters = (t: [number, number, number][]) => t.slice(1).reduce((s, p, i) => s + L.latLng(p[1], p[2]).distanceTo([t[i][1], t[i][2]]), 0);
 const far = (m: number) => (m < 1000 ? `${Math.round(m)} 公尺` : `${(m / 1000).toFixed(1)} 公里`);
 const clock = (s: number) => new Date(s * 1000).toTimeString().slice(0, 5);
+const day = (s: number) => { const d = new Date(s * 1000); return `${d.getMonth() + 1}/${d.getDate()}`; };
+/** 最近一段手機目擊：從最新一筆往回，前後相隔不到 30 分鐘的串在一起 */
+function lastTrip(all: Sight[] | undefined): Sight[] {
+  if (!all?.length) return [];
+  const out = [all[all.length - 1]];
+  for (let i = all.length - 2; i >= 0 && out[0][0] - all[i][0] < 1800; i--) out.unshift(all[i]);
+  return out;
+}
 
 export function CarMap({ st, log, big }: { st: State | null; log: Log | null; big?: boolean }) {
   const box = useRef<HTMLDivElement>(null), map = useRef<L.Map | null>(null), layer = useRef<L.LayerGroup | null>(null), shown = useRef("");
   const [noTiles, setNoTiles] = useState(false);
   const p = st?.place ?? null, s = st?.status, track = log?.track && log.track.length > 1 ? log.track : null;
-  const key = JSON.stringify([p && [p.lat, p.lon], p?.live, track?.length, track?.[0][0]]);
+  const trip = lastTrip(log?.sightings), seen = trip.length ? trip : null;
+  const key = JSON.stringify([p && [p.lat, p.lon], p?.live, track?.length, track?.[0][0], trip.length, trip[trip.length - 1]?.[0]]);
 
   useEffect(() => {
     const m = L.map(box.current!, { zoomControl: false, scrollWheelZoom: false, fadeAnimation: false }).setView(TAIWAN, 7);
@@ -37,8 +46,14 @@ export function CarMap({ st, log, big }: { st: State | null; log: Log | null; bi
       L.polyline(line, { className: "cm-line" }).addTo(g);
       L.marker(line[0], { icon: L.divIcon({ className: "cm-start", iconSize: [16, 16] }), title: "停車處", keyboard: false }).addTo(g);
     }
+    if (seen) {
+      const pts = seen.map(([, la, lo]) => [la, lo] as L.LatLngTuple);
+      if (pts.length > 1) L.polyline(pts, { className: "cm-seen-line" }).addTo(g);
+      seen.forEach(([at, la, lo, acc]) => L.circleMarker([la, lo], { radius: 5, className: "cm-seen" }).bindTooltip(`${day(at)} ${clock(at)} 有手機看到車子${acc != null ? `（誤差約 ${acc} 公尺）` : ""}`).addTo(g));
+    }
     if (p) L.marker([p.lat, p.lon], { icon: L.divIcon({ className: `cm-car${p.live ? " live" : ""}`, iconSize: [22, 22] }), title: "車子", keyboard: false }).addTo(g);
-    if (track) m.fitBounds(L.latLngBounds([...track.map(([, la, lo]) => [la, lo] as L.LatLngTuple), ...(p ? [[p.lat, p.lon] as L.LatLngTuple] : [])]), { padding: [36, 36], maxZoom: 17, animate: false });
+    const all = [...(track ?? []).map(([, la, lo]) => [la, lo] as L.LatLngTuple), ...(seen ?? []).map(([, la, lo]) => [la, lo] as L.LatLngTuple)];
+    if (all.length) m.fitBounds(L.latLngBounds([...all, ...(p ? [[p.lat, p.lon] as L.LatLngTuple] : [])]), { padding: [36, 36], maxZoom: 17, animate: false });
     else if (p) { if (first || m.getZoom() < 14) m.setView([p.lat, p.lon], 17, { animate: false }); else m.panTo([p.lat, p.lon], { animate: false }); }
   }, [key]);
 
@@ -46,10 +61,12 @@ export function CarMap({ st, log, big }: { st: State | null; log: Log | null; bi
   return (
     <div className={`cm${big ? " big" : ""}`}>
       <div className="cm-box"><div ref={box} className="cm-map" role="region" aria-label={p ? "車子位置的地圖" : "地圖，還沒有車子的位置"} />
-        {!p && <div className="cm-none"><b>還沒有定位</b><p>{s && s.sats_view > 0 ? `看得到 ${s.sats_view} 顆衛星，還算不出位置。` : "目前收不到衛星訊號。"}GPS 要在戶外才容易定位；室內找車請按「讓車子出聲」。</p></div>}
+        {!p && !seen && !track && <div className="cm-none"><b>還沒有定位</b><p>{s && s.sats_view > 0 ? `看得到 ${s.sats_view} 顆衛星，還算不出位置。` : "目前收不到衛星訊號。"}GPS 要在戶外才容易定位；室內找車請按「讓車子出聲」。</p></div>}
         {noTiles && <div className="cm-off">底圖載入失敗，要有網路才看得到街道</div>}</div>
-      {p && <div className="cm-bar"><span><i className="car" />{p.live && st?.online ? "即時位置" : `最後位置（${ago(secs)}）`}</span><span className="num">{p.lat.toFixed(5)}, {p.lon.toFixed(5)}</span>
+      {p && <div className="cm-bar"><span><i className="car" />{p.src === "phone" ? `附近手機的位置（${ago(secs)}，誤差約 ${p.acc ?? 0} 公尺）` : p.live && st?.online ? "即時位置" : `最後位置（${ago(secs)}）`}</span><span className="num">{p.lat.toFixed(5)}, {p.lon.toFixed(5)}</span>
         <a className="btn small" href={st?.map ?? `https://maps.google.com/?q=${p.lat},${p.lon}`} target="_blank" rel="noreferrer"><Icon name="pin" />用 Google 地圖開啟</a></div>}
+      {p?.src === "phone" && <p className="cm-trk">車上 GPS 還沒定位，先用旁邊那支手機（聽得到車子的藍牙，約 30 公尺內）自己的 GPS 位置代替。</p>}
+      {seen && <p className="cm-trk seen"><i />{seen.length > 1 ? `${day(seen[0][0])} ${clock(seen[0][0])} 到 ${clock(seen[seen.length - 1][0])}，有 ${seen.length} 次手機看到車子，虛線是串起來的路線。` : `最後一次有手機看到車子：${day(seen[0][0])} ${clock(seen[0][0])}。`}位置是那支手機回報的。{seen.some((x) => x[4]) ? "（示範資料）" : ""}</p>}
       {track && <p className="cm-trk"><i />{clock(track[0][0])} 到 {clock(track[track.length - 1][0])} 移動了 {far(meters(track))}。{s?.tracking ? "正在記錄，沒網路時先存在車上。" : "已停止記錄。"}</p>}
     </div>
   );

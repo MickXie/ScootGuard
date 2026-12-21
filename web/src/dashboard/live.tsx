@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../shared/Icon";
 import { TYPE, ago, lockWhy, recentAlarm, type Log, type State, linkText, powerText } from "./api";
 import { CarMap } from "./CarMap";
-import { Commands, LockCard } from "./parts";
+import { Commands, FindNear, LockCard } from "./parts";
 
 const SPAN = 60;
 function useWidth() {
@@ -89,6 +89,7 @@ export function LivePage({ st, log, reload }: { st: State | null; log: Log | nul
           </article>
           <article className="card"><div className="card-hd"><h3><span className="ic"><Icon name="gear" /></span>控制車子</h3></div>
             <Commands st={st} list={["find", "test"]} onDone={reload} />
+            <FindNear st={st} />
             <p className="note"><Icon name="shield" />指令寫進 oneM2M 平台，車子每 2 秒讀一次，做完會回報編號。</p></article>
         </div>
       </div>
