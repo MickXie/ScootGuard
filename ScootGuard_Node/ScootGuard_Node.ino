@@ -82,7 +82,10 @@ void playClip(const int16_t *clip, size_t n) {
   static int16_t buf[256];
   speaking = true;
   const float g = VOLUMES[night ? min(vol, 1) : vol];
+  memset(buf, 0, sizeof(buf));
+  i2s.write((uint8_t *)buf, sizeof(buf));  // 先送靜音，擴大機打開時才不會吃掉第一個字
   digitalWrite(PIN_AMP_SD, HIGH);
+  delay(10);
   size_t k = 0;
   for (size_t i = 0; i < n; i++) {
     buf[k++] = (int16_t)(clip[i] * g);
@@ -91,6 +94,8 @@ void playClip(const int16_t *clip, size_t n) {
   if (k) i2s.write((uint8_t *)buf, k * sizeof(int16_t));
   memset(buf, 0, sizeof(buf));
   i2s.write((uint8_t *)buf, sizeof(buf));  // 補一段靜音，避免尾音爆音
+  delay(150);                              // 等 I2S 緩衝區播完
+  digitalWrite(PIN_AMP_SD, LOW);           // 不說話時關掉擴大機，才不會一直有滋滋聲
   ignoreUntil = millis() + COOLDOWN_MS;
   speaking = false;
 }
@@ -405,6 +410,7 @@ void speakerTest() {
   digitalWrite(PIN_AMP_SD, LOW);  float off = vibRms(true);     // 擴大機關閉：對照組
   digitalWrite(PIN_AMP_SD, HIGH); float quiet = vibRms(false), on = vibRms(true), on2 = vibRms(true);
   int16_t zero[128] = {0}; i2s.write((uint8_t *)zero, sizeof(zero));
+  delay(150); digitalWrite(PIN_AMP_SD, LOW);
   setMpuFilter(4); ignoreUntil = millis() + COOLDOWN_MS; speaking = false;
   Serial.printf("喇叭檢查（震動 mg）：擴大機關 %.1f｜開但靜音 %.1f｜播放 %.1f、%.1f\n", off, quiet, on, on2);
 }

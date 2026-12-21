@@ -37,7 +37,9 @@ int main() {
   auto go = [&](float s, bool c, float rssi, bool still = true) { arm = dis = 0; for (int i = 0; i < s * 5; i++) { now += 200; LockAction x = a.update(now, c, rssi, still); arm += x == LOCK_ARM; dis += x == LOCK_DISARM; } };
   a.reset(now); go(30, false, 0); check("剛開機 30 秒：先等手機，不動作", !arm && !dis);
   go(5, true, -55); check("手機靠近：解鎖一次", dis == 1 && !arm);
-  go(60, true, -78); check("在中間距離徘徊：不動作", !arm && !dis);
+  go(60, true, -68); check("在中間距離徘徊：不動作", !arm && !dis);
+  go(12, true, -78); check("走遠但沒斷線（實測 -78）：上鎖", arm == 1);
+  go(5, true, -55); check("再靠近：解鎖", dis == 1);
   go(6, false, 0); go(3, true, -60); check("短暫斷線 6 秒：不上鎖", !arm && !dis);
   go(9, false, 0); check("斷線 9 秒：還不上鎖", !arm);
   go(3, false, 0); check("斷線超過 10 秒：上鎖一次", arm == 1);

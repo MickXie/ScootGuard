@@ -47,7 +47,7 @@ struct ShakeDetector {
 enum LockAction { LOCK_NONE, LOCK_ARM, LOCK_DISARM };
 
 struct AutoLock {
-  static const int NEAR_DBM = -70, FAR_DBM = -85;       // 中間留一段，避免在邊界一直切換
+  static const int NEAR_DBM = -60, FAR_DBM = -75;       // 中間留一段，避免在邊界一直切換。2026-12-21 Android 實測：旁邊 -50～-63、走到別的房間 -71～-87 且沒斷線
   static const uint32_t NEAR_MS = 1500, FAR_MS = 10000; // 提案：斷線超過 10 秒才上鎖
   static const uint32_t BOOT_MS = 40000;                // 剛開機先等手機連回來
   enum Zone { UNKNOWN, NEAR, AWAY } zone = UNKNOWN;
