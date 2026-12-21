@@ -661,7 +661,7 @@ void setup() {
   Serial.begin(115200);
   delay(1200);
   Serial.println("\n=== ScootGuard 節點 ===");
-  setCpuFrequencyMhz(80);             // 輕度省電：240 → 80 MHz，Wi-Fi 和藍牙最低需要 80
+  // 不降頻：降到 80 MHz 時用電太小，行動電源以為沒接東西，開機約 80 秒就自動關機（2026-12-21 兩次實測）
   Serial.printf("韌體版本 %s｜CPU %lu MHz\n", FW_VERSION, (unsigned long)getCpuFrequencyMhz());
   if (!relayBox.begin(CSE_TOKEN)) Serial.println("轉送加密啟動失敗");
   pinMode(PIN_LED, OUTPUT);
