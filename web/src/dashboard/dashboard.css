@@ -492,3 +492,9 @@ h1, h2, h3, h4 { letter-spacing: 0; }
   .top .in { flex-wrap: nowrap; } .top .tl { flex-basis: auto; }
   .side + .main .tohome { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 14px 0 11px; border-radius: 999px; background: var(--sunken); color: var(--brand); text-decoration: none; font-size: .92rem; font-weight: 600; flex: none; }
 }
+
+/* AI 金鑰 */
+.aikey { display: grid; gap: 8px; min-width: 0; } .aikey label { font-size: .92rem; font-weight: 600; } .aikey small { color: var(--muted); }
+.aikey > div { display: flex; flex-wrap: wrap; gap: 10px; }
+.aikey input { font: inherit; flex: 1 1 220px; min-width: 0; min-height: 44px; padding: 10px 14px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); }
+.aikey input:focus-visible { outline: 0; border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent); }

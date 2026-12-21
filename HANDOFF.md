@@ -19,6 +19,7 @@
 - [ ] **3. 固定接線**：杜邦線用膠帶或熱熔膠固定。完成：上鎖後用力搖 10 次，語音還在，網頁沒有斷線。
 - [x] **4. LLM 恢復**：原本那台電腦已登入（`claude auth login`）。實測：測試警報 10.1 秒後出現 Claude 寫的文字，網頁問答 9.2 秒回覆。
       換電腦要重新登入，或自己在 `platform/secrets.env` 填 API key。登入是分開的：登入網站或桌面 App 不算。展示當天早上用 `claude auth status` 再確認一次。
+      改用 DeepSeek：程式完成，用模擬伺服器測過；**還沒用真的金鑰實測**。填好後問一個問題、按一次測試警報，確認標示「DeepSeek 撰寫」。
 - [ ] **5. 照展示流程走兩遍**（完整步驟和備案在 [DEMO.md](DEMO.md)）：上鎖 → 輕碰一下（不該叫）→ 持續搖 3 秒以上（警告）→ 推倒（傾倒警報）→ 網頁看紀錄 → 標記誤報 → 讓車子出聲 → 解鎖。
       順便**錄影**，當作現場失敗時的備案。
 - [x] **6. 手機鑰匙**：顏家駿用 Android 實測成功（12/21）：走遠約 10 秒上鎖、靠近解鎖。門檻改成 -60／-75 dBm。iPhone 未實測；換手機要重新配對（網頁「即時監測」→「上鎖方式」→ 配對，60 秒內用手機藍牙連 `ScootGuard`）。
@@ -61,7 +62,7 @@ cp platform/secrets.env.example platform/secrets.env             # 選填：API 
 ```
 
 - 換電腦後，`secrets.h` 的 `CSE_HOST` 一定要改成新電腦的 IP，或填 `CSE_MDNS`，再重新燒錄。
-- LLM：有 `ANTHROPIC_API_KEY` 就用 API；沒有就用這台電腦的 Claude Code，要先執行 `claude` 並 `/login`。兩者都沒有時，通知改用固定範本。
+- LLM：最優先用 DeepSeek（在網頁「系統」頁填金鑰，換電腦要重填）；再來是 `ANTHROPIC_API_KEY`；都沒有就用這台電腦的 Claude Code，要先執行 `claude` 並 `/login`。兩者都沒有時，通知改用固定範本。
 - 金鑰和 Wi-Fi 密碼由使用者自己填，不要請他貼在對話裡，也不要 commit。
 
 ## 未解決（細節）

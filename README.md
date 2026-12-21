@@ -84,6 +84,8 @@ cp secrets.env.example secrets.env   # 選填：Anthropic API key、Telegram tok
 ./start.sh
 ```
 
+AI 的順序：DeepSeek key → Anthropic key → 本機 Claude Code → 內建範本。DeepSeek 金鑰可以在網頁「系統」頁填（會先確認能不能用，再存進 `platform/secrets.env`），或自己寫 `DEEPSEEK_API_KEY=`。選了一個就不會自動換到下一個，出錯時用範本。
+
 沒有 API key 時會改用本機 Claude Code（`claude -p`）產生警報，兩者都沒有就用內建模板。Claude Code 登入過期時，終端機和網頁的「系統」頁會提示，執行 `claude` 後輸入 `/login` 即可。
 
 警報有座標時，服務會在 LLM 寫的文字後面自動附上 Google 地圖連結（座標由程式產生，不讓 LLM 自己寫，避免編造位置）。在 Telegram 傳 `/where` 或「車在哪」會讀 `status` 的最新一筆，回覆位置連結。

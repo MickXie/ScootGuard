@@ -50,8 +50,8 @@ def event_id(ev: dict) -> str:
     return ev.get("id") or f"{ev.get('received_at', '')}#{ev.get('seq', '')}"
 
 
-def record_alert(ev: dict, text: str, by: str, notified: bool, risk: str, why: list[str]) -> None:
-    store(ALERTS, event_id(ev), {"text": text, "by": by, "notified": notified, "risk": risk, "why": why})
+def record_alert(ev: dict, text: str, by: str, notified: bool, risk: str, why: list[str], ai: str | None = None) -> None:
+    store(ALERTS, event_id(ev), {"text": text, "by": by, "notified": notified, "risk": risk, "why": why, "ai": ai if by == "llm" else None})
 
 
 def tune_from_reviews() -> str | None:
@@ -125,8 +125,8 @@ def state() -> dict:
         "age_s": round(now - node["seen"], 1) if st else None,
         "status": st, "map": svc.map_link(st),
         "trace": [[round(t - now, 2), v, tilt] for t, v, tilt in list(trace) if now - t < 60],
-        "llm": "Claude API" if svc.llm else "Claude Code" if Path(svc.CLAUDE_CLI).exists() else None,
-        "llm_ok": svc.llm_ok,
+        "llm": svc.ai_name(), "llm_ok": svc.llm_ok, "llm_note": svc.llm_note,
+        "deepseek": bool(svc.deepseek_key),          # 只說有沒有填，不回傳金鑰
         "telegram": bool(svc.TG_TOKEN and svc.tg_chat_id),
     }
 
@@ -202,6 +202,9 @@ class Web(BaseHTTPRequestHandler):
             if self.path == "/api/review" and b.get("status") in ("confirmed", "false_alarm", "pending"):
                 store(REVIEWS, str(b["id"]), b["status"])
                 return self.js({"ok": True, "tuned": tune_from_reviews()})
+            if self.path == "/api/key" and isinstance(b.get("deepseek"), str):
+                problem = svc.set_deepseek_key(b["deepseek"].strip())
+                return self.js({"error": problem} if problem else {"ok": True}, 400 if problem else 200)
             if self.path == "/api/ask" and str(b.get("q", "")).strip():
                 return self.js(svc.answer(str(b["q"]).strip()[:500]))
         except requests.RequestException:

@@ -33,6 +33,8 @@ NOTIFY_URL = f"http://127.0.0.1:{LISTEN_PORT}/notify"
 EVENT_LOG = HERE / "events.jsonl"
 CHAT_ID_FILE = HERE / ".telegram_chat_id"
 MODEL = "claude-opus-5-5"
+DEEPSEEK_URL = "https://api.deepseek.com"
+DEEPSEEK_MODEL = "deepseek-flash"
 
 
 def load_secrets() -> None:
@@ -54,6 +56,7 @@ tg_chat_id = os.environ.get("TELEGRAM_CHAT_ID", "") or (
     CHAT_ID_FILE.read_text().strip() if CHAT_ID_FILE.exists() else ""
 )
 llm = anthropic.Anthropic() if os.environ.get("ANTHROPIC_API_KEY") else None
+deepseek_key = os.environ.get("DEEPSEEK_API_KEY", "")   # 網頁「系統」頁也可以填
 BIND_CODE = f"{secrets.randbelow(1_000_000):06d}"  # 每次啟動產生的一次性綁定碼
 
 
@@ -223,21 +226,69 @@ CLAUDE_CLI = shutil.which("claude") or str(Path.home() / ".local/bin/claude")
 
 
 llm_ok = False   # 最近一次確認 AI 能不能用；網頁會顯示，避免登入過期了還以為正常
+llm_note = ""    # 不能用的原因
+
+
+def ai_name() -> str | None:
+    """現在用哪一個 AI：DeepSeek key → Claude API key → 本機 Claude Code → 沒有。"""
+    if deepseek_key:
+        return "DeepSeek"
+    if llm is not None:
+        return "Claude API"
+    return "Claude Code" if Path(CLAUDE_CLI).exists() else None
+
+
+def deepseek_problem(key: str) -> str:
+    """查餘額來確認 key 能不能用（不花錢）；可以用就回傳空字串。"""
+    try:
+        r = requests.get(DEEPSEEK_URL + "/user/balance", headers={"Authorization": f"Bearer {key}"}, timeout=10)
+        if r.status_code == 401:
+            return "DeepSeek 金鑰無效"
+        if not r.ok:
+            return f"DeepSeek 暫時不能用（{r.status_code}）"
+        return "" if r.json().get("is_available") else "DeepSeek 餘額不足，請先儲值"
+    except (requests.RequestException, ValueError):
+        return "連不上 DeepSeek，請檢查網路"
+
+
+def set_deepseek_key(key: str) -> str:
+    """網頁填的 key：先確認能用，再存進 secrets.env。空字串代表移除。回傳錯誤訊息，成功是空字串。"""
+    global deepseek_key
+    if key:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{16,200}", key):
+            return "金鑰格式不對，請重新複製一次"
+        if problem := deepseek_problem(key):
+            return problem
+    f = HERE / "secrets.env"
+    src = f if f.exists() else HERE / "secrets.env.example"
+    lines = [l for l in src.read_text(encoding="utf-8").splitlines() if not l.strip().startswith("DEEPSEEK_API_KEY=")]
+    tmp = f.with_suffix(".env.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # 只有自己的帳號能讀
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        out.write("\n".join([*lines, f"DEEPSEEK_API_KEY={key}"]) + "\n")
+    tmp.replace(f)
+    deepseek_key = key
+    check_llm()
+    return ""
 
 
 def check_llm() -> bool:
-    """API key 模式看 key；Claude Code 模式看登入有沒有過期。"""
-    global llm_ok
-    if llm is not None:
-        llm_ok = True
+    """DeepSeek 查餘額；Claude API 看有沒有 key；Claude Code 看登入有沒有過期。"""
+    global llm_ok, llm_note
+    note = ""
+    if deepseek_key:
+        note = deepseek_problem(deepseek_key)
+    elif llm is not None:
+        pass
     elif not Path(CLAUDE_CLI).exists():
-        llm_ok = False
+        note = "還沒設定 AI"
     else:
         try:
             r = subprocess.run([CLAUDE_CLI, "auth", "status"], capture_output=True, text=True, timeout=30, cwd="/tmp")
-            llm_ok = bool(json.loads(r.stdout).get("loggedIn"))
+            note = "" if json.loads(r.stdout).get("loggedIn") else "Claude Code 需要重新登入"
         except (subprocess.TimeoutExpired, ValueError, AttributeError):
-            llm_ok = False
+            note = "Claude Code 需要重新登入"
+    llm_ok, llm_note = not note, note
     return llm_ok
 
 
@@ -246,7 +297,7 @@ def watch_llm() -> None:
     while True:
         ok = check_llm()
         if ok != told:
-            print("[LLM] 可以使用" if ok else "[LLM] 不能用：請在終端機執行 claude 並用 /login 重新登入（這段期間改用範本）")
+            print(f"[LLM] 可以使用：{ai_name()}" if ok else f"[LLM] 不能用：{llm_note}（這段期間改用範本）")
             told = ok
         time.sleep(300 if ok else 20)
 
@@ -270,14 +321,36 @@ def ask_claude_code(system: str, prompt: str) -> str | None:
         return None
     out = clean(r.stdout)
     if r.returncode != 0:
-        global llm_ok
-        llm_ok = False
+        global llm_ok, llm_note
+        llm_ok, llm_note = False, "Claude Code 沒有回應"
         print(f"[LLM] Claude Code 失敗，改用模板：{out[:120]}")
     return out if r.returncode == 0 and out else None
 
 
+def ask_deepseek(system: str, prompt: str) -> str | None:
+    """DeepSeek 的 chat completions；關掉思考模式，通知才會快。"""
+    global llm_ok, llm_note
+    try:
+        r = requests.post(DEEPSEEK_URL + "/chat/completions", headers={"Authorization": f"Bearer {deepseek_key}"}, timeout=40,
+                          json={"model": DEEPSEEK_MODEL, "max_tokens": 1024, "thinking": {"type": "disabled"},
+                                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]})
+        if r.ok:
+            return clean(r.json()["choices"][0]["message"]["content"] or "") or None
+        why = {401: "DeepSeek 金鑰無效", 402: "DeepSeek 餘額不足，請先儲值", 429: "DeepSeek 請求太多"}.get(r.status_code, f"DeepSeek 錯誤 {r.status_code}")
+        if r.status_code in (401, 402):
+            llm_ok, llm_note = False, why
+    except requests.RequestException as e:
+        why = f"連不上 DeepSeek（{type(e).__name__}）"
+    except (ValueError, KeyError, IndexError, TypeError):
+        why = "DeepSeek 回應格式不對"
+    print(f"[LLM] {why}，改用模板")
+    return None
+
+
 def ask_llm(system: str, prompt: str) -> str | None:
-    """呼叫 Claude；失敗或拒答時回傳 None，讓呼叫端改用模板。"""
+    """呼叫 AI；失敗或拒答時回傳 None，讓呼叫端改用模板。"""
+    if deepseek_key:
+        return ask_deepseek(system, prompt)
     if llm is None:
         return ask_claude_code(system, prompt)
     try:
@@ -291,8 +364,8 @@ def ask_llm(system: str, prompt: str) -> str | None:
             messages=[{"role": "user", "content": prompt}],
         )
     except anthropic.AuthenticationError:
-        global llm_ok
-        llm_ok = False
+        global llm_ok, llm_note
+        llm_ok, llm_note = False, "Claude API key 無效"
         print("[LLM] API key 無效，改用模板")
         return None
     except anthropic.RateLimitError:
@@ -339,12 +412,13 @@ def answer(text: str) -> dict:
     events, st = recent_events(), latest_status()
     prompt = (f"現在時間：{datetime.now():%Y-%m-%d %H:%M}\n最新狀態：{json.dumps(no_coords(st), ensure_ascii=False)}\n"
               f"事件紀錄（JSON，每行一筆）：\n{json.dumps([no_coords(e) for e in events], ensure_ascii=False)}\n\n車主的問題：{text}")
+    name = ai_name()
     out = ask_llm(QA_SYSTEM, prompt)
     if out is None:
         return {"text": f"目前共有 {len(events)} 筆事件紀錄（AI 沒有回應，無法回答細節）。", "by": "system"}
     if any(k in text for k in ("哪", "位置", "where")) and (link := map_link(st)):
         out += f"\n{link}"
-    return {"text": out, "by": "llm"}
+    return {"text": out, "by": "llm", "ai": name}
 
 
 def tg_poll_loop() -> None:
@@ -412,14 +486,14 @@ def handle_event(ev: dict) -> None:
     if ev.get("level", 0) < 2:
         return
     n, why = rule_risk(ev)
-    risk = RISKS[n]
+    risk, name = RISKS[n], ai_name()
     written = ask_llm(ALERT_SYSTEM, json.dumps({**no_coords(ev), "rule_risk": risk, "rule_reasons": why}, ensure_ascii=False))
     if written and (m := re.match(r"\s*風險[：:]\s*([低中高])\s*", written)):
         risk, written = m[1], written[m.end():].strip()
     text = written or template_alert(ev)
     link = map_link(ev)
     sent = tg_send(f"【風險{risk}】" + text + (f"\n位置：{link}" if link else ""))
-    web_server.record_alert(ev, text, "llm" if written else "template", sent, risk, why)
+    web_server.record_alert(ev, text, "llm" if written else "template", sent, risk, why, name)
 
 
 def main() -> None:
@@ -427,8 +501,7 @@ def main() -> None:
     server = ThreadingHTTPServer(("127.0.0.1", LISTEN_PORT), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     print(f"[服務] 通知接收：{NOTIFY_URL}")
-    llm_mode = ("Claude API " + MODEL) if llm else ("Claude Code CLI（claude -p）" if Path(CLAUDE_CLI).exists() else "模板")
-    print(f"[服務] LLM：{llm_mode}")
+    print(f"[服務] LLM：{ai_name() or '模板'}")
     print(f"[服務] Telegram：{'已設定' if TG_TOKEN else '未設定，只印在終端機'}{'（chat id 已綁定）' if tg_chat_id else ''}")
     threading.Thread(target=watch_llm, daemon=True).start()
     setup_cse()

@@ -7,12 +7,12 @@ export type NodeStatus = {
 export type State = {
   platform: boolean; online: boolean; age_s: number | null; status: NodeStatus | null; map: string | null;
   trace: [number, number, number][];           // [幾秒前（負數）, 0.5 秒內的最大搖晃幅度（g）, 傾斜角]
-  llm: string | null; llm_ok: boolean; telegram: boolean;
+  llm: string | null; llm_ok: boolean; llm_note?: string; deepseek?: boolean; telegram: boolean;
 };
 export type Review = "pending" | "confirmed" | "false_alarm";
 export type Ev = {
   id: string; type: string; level: number; duration_s: number; bursts: number; tilt_deg: number; seq: number; received_at: string;
-  map: string | null; alert: { text: string; by: "llm" | "template"; notified: boolean; risk?: "低" | "中" | "高"; why?: string[] } | null; review: Review;
+  map: string | null; alert: { text: string; by: "llm" | "template"; ai?: string | null; notified: boolean; risk?: "低" | "中" | "高"; why?: string[] } | null; review: Review;
 };
 export type Log = { events: Ev[]; uptime: Record<string, number[]> };
 export type Command = "find" | "arm" | "disarm" | "test" | "pair" | "unpair" | "auto_on" | "auto_off" | `sens_${0 | 1 | 2}` | `vol_${0 | 1 | 2}`;

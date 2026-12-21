@@ -87,7 +87,7 @@ export function AlertsPage({ log, reload }: { log: Log | null; reload: () => voi
           <div className="log-t"><b className="num">{stamp(e)}</b><span>{LEVEL[e.level] ?? `等級 ${e.level}`}</span></div>
           <div className="log-b">
             <h4>{TYPE[e.type] ?? e.type}{e.alert?.risk && e.type !== "test" && <span className={`risk r${e.alert.risk}`} title={e.alert.why?.join("、")}>風險{e.alert.risk}</span>}<small>{detail(e)}</small></h4>
-            {e.alert ? <p>{e.alert.text}<em>{e.alert.by === "llm" ? "Claude 撰寫" : "系統範本"}・{e.alert.notified ? "已送到 Telegram" : "只顯示在這裡"}</em></p>
+            {e.alert ? <p>{e.alert.text}<em>{e.alert.by === "llm" ? `${e.alert.ai ?? "Claude"} 撰寫` : "系統範本"}・{e.alert.notified ? "已送到 Telegram" : "只顯示在這裡"}</em></p>
               : <p className="none">這筆沒有保存通知內容。</p>}
             {e.map && <a href={e.map} target="_blank" rel="noreferrer">當時位置</a>}
           </div>
@@ -149,7 +149,7 @@ export function WeekPage({ log }: { log: Log | null }) {
 }
 
 /* =================== 問 AI =================== */
-type Msg = { me: boolean; t: string; by?: "llm" | "system"; err?: boolean };
+type Msg = { me: boolean; t: string; by?: "llm" | "system"; ai?: string; err?: boolean };
 const ASK = ["我的車在哪？", "今天有人動過我的車嗎？", "最近一次警報發生什麼事？", "現在有上鎖嗎？"];
 const Linked = ({ t }: { t: string }) => <>{t.split(/(https:\/\/maps\.google\.com\/\S+)/).map((x, i) => (i % 2 ? <a key={i} href={x} target="_blank" rel="noreferrer">用 Google 地圖開啟</a> : x))}</>;
 export function AskPage({ st, msgs, setMsgs }: { st: State | null; msgs: Msg[]; setMsgs: React.Dispatch<React.SetStateAction<Msg[]>> }) {
@@ -159,17 +159,17 @@ export function AskPage({ st, msgs, setMsgs }: { st: State | null; msgs: Msg[]; 
   const ask = async (text: string) => {
     if (!text.trim() || busy) return;
     setMsgs((m) => [...m, { me: true, t: text }]); setQ(""); setBusy(true);
-    try { const r = await post<{ text: string; by: "llm" | "system" }>("/api/ask", { q: text }); setMsgs((m) => [...m, { me: false, t: r.text, by: r.by }]); }
+    try { const r = await post<{ text: string; by: "llm" | "system"; ai?: string }>("/api/ask", { q: text }); setMsgs((m) => [...m, { me: false, t: r.text, by: r.by, ai: r.ai }]); }
     catch { setMsgs((m) => [...m, { me: false, t: "連不到平台，請確認 start.sh 還在執行，再問一次。", err: true }]); }
     setBusy(false);
   };
   return (
     <article className="card chat">
       <div className="card-hd"><h3><span className="ic"><Icon name="spark" /></span>問問你的車</h3>{st?.platform && (st.llm_ok ? <Pill kind="ok">{st.llm}</Pill> : <Pill kind="warn">AI 現在不能用</Pill>)}</div>
-      {st?.platform && !st.llm_ok && <p className="advice"><Icon name="alert" /><span>Claude 登入過期或沒有設定，所以只能回答「車在哪」。請在終端機執行 <code>claude</code>，輸入 <code>/login</code> 重新登入，這裡會自己恢復。</span></p>}
+      {st?.platform && !st.llm_ok && <p className="advice"><Icon name="alert" /><span>{st.llm_note || "還沒設定 AI"}，所以現在只能回答「車在哪」。請到 <a href="#/system">系統</a> 填 DeepSeek 金鑰。</span></p>}
       <div className="chat-log" role="log" aria-live="polite">
         {!msgs.length && <p className="chat-hi">AI 會讀車子的最新狀態和警報紀錄來回答。紀錄裡沒有的，它會說不知道。</p>}
-        {msgs.map((m, i) => <div key={i} className={`b${m.me ? " me" : ""}${m.err ? " err" : ""}`}><p><Linked t={m.t} /></p>{m.by && <small>{m.by === "llm" ? "Claude 依紀錄回答" : "系統直接回答"}</small>}</div>)}
+        {msgs.map((m, i) => <div key={i} className={`b${m.me ? " me" : ""}${m.err ? " err" : ""}`}><p><Linked t={m.t} /></p>{m.by && <small>{m.by === "llm" ? `${m.ai ?? "AI"} 依紀錄回答` : "系統直接回答"}</small>}</div>)}
         {busy && <div className="b"><p className="wait">正在看紀錄<i /><i /><i /></p></div>}
         <div ref={end} />
       </div>
@@ -183,6 +183,26 @@ export function AskPage({ st, msgs, setMsgs }: { st: State | null; msgs: Msg[]; 
 export type { Msg };
 
 /* =================== 系統 =================== */
+function AiKey({ st }: { st: State | null }) {
+  const [key, setKey] = useState(""), [busy, setBusy] = useState(false), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
+  const save = async (k: string) => {
+    setBusy(true); setMsg(null);
+    try { await post("/api/key", { deepseek: k }); setKey(""); setMsg({ ok: true, t: k ? "金鑰可以用，已經開始使用 DeepSeek。" : "已移除 DeepSeek 金鑰。" }); }
+    catch (e) { setMsg({ ok: false, t: e instanceof TypeError ? "連不到平台，請確認 start.sh 還在執行。" : `沒有存：${(e as Error).message}。` }); }
+    setBusy(false);
+  };
+  return (
+    <div className="set-row"><div><h3>AI 金鑰</h3><p className="desc">用 DeepSeek 寫通知和回答問題。沒有填就用這台電腦的 Claude。</p></div>
+      <form className="aikey" onSubmit={(e) => { e.preventDefault(); save(key.trim()); }}>
+        <label htmlFor="dskey">DeepSeek API key</label>
+        <div><input id="dskey" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={st?.deepseek ? "已設定，貼上新的可以更換" : "貼上 sk- 開頭的金鑰"} autoComplete="off" spellCheck={false} />
+          <button className="btn" disabled={busy || !key.trim()}>{busy ? "確認中" : "儲存"}</button>
+          {st?.deepseek && <button type="button" className="btn ghost" disabled={busy} onClick={() => save("")}>移除</button>}</div>
+        <small>金鑰只存在這台電腦的 platform/secrets.env，不會上傳到 GitHub，網頁也不會再顯示出來。</small>
+        {msg && <p className={msg.ok ? "msg ok" : "msg err"} role="status">{msg.t}</p>}
+      </form></div>
+  );
+}
 export function SystemPage({ st, big, setBig }: { st: State | null; big: boolean; setBig: (b: boolean) => void }) {
   const s = st?.status, on = !!st?.online;
   const row = (k: string, ok: boolean, yes: string, no: string) => <li><span>{k}</span><Pill kind={ok ? "ok" : ""}>{ok ? yes : no}</Pill></li>;
@@ -194,9 +214,10 @@ export function SystemPage({ st, big, setBig }: { st: State | null; big: boolean
           {row("車上節點（ESP32-S3）", on, "連線中", "離線")}
           {row("傾斜感測（MPU6050）", on && s!.tilt_deg >= 0, "正常", on ? "讀不到" : "不明")}
           {row("GPS（NEO-6M）", on && s!.gps_fix, "已定位", on ? `未定位，看得到 ${s!.sats_view} 顆` : "不明")}
-          {row("AI 通知與問答", !!st?.llm_ok, st?.llm ?? "", st?.llm ? "需要重新登入，暫用範本" : "沒有設定，改用範本")}
+          {row("AI 通知與問答", !!st?.llm_ok, st?.llm ?? "", `${st?.llm_note || "沒有設定"}，暫用範本`)}
           {row("Telegram 推播", !!st?.telegram, "已綁定", "還沒設定，通知只顯示在這裡")}
         </ul></div>
+      <AiKey st={st} />
       <div className="set-row"><div><h3>顯示</h3><p className="desc">投影或遠一點看的時候，把字放大。</p></div>
         <div><label className="switch"><span>字放大</span><input type="checkbox" checked={big} onChange={(e) => setBig(e.target.checked)} /></label></div></div>
       <div className="set-row about"><div><h3>警報規則</h3></div><div>
@@ -205,7 +226,7 @@ export function SystemPage({ st, big, setBig }: { st: State | null; big: boolean
         <p>標記 2 次搖晃誤報，靈敏度會自動調低一級。22:00 到 6:00 音量最多到「中」。</p></div></div>
       <div className="set-row about"><div><h3>資料</h3></div><div>
         <p>這裡的狀態和紀錄都來自車上的節點，沒有模擬資料。從網頁觸發的測試警報會標成「測試」，不算進統計。</p>
-        <p>紀錄存在這台電腦。產生通知和回答問題時，事件內容會送給 Claude，不包含座標。</p></div></div>
+        <p>紀錄存在這台電腦。產生通知和回答問題時，事件內容會送給你設定的 AI（{st?.llm ?? "還沒設定"}），不包含座標。</p></div></div>
       <div className="set-row about"><div><h3>關於</h3></div><div><p>ScootGuard：機車防盜與找車。國立臺灣海洋大學資工系「物聯網技術與應用」期末專題，第 11 組。</p></div></div>
     </article>
   );
