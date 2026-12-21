@@ -1,5 +1,5 @@
 // 分頁：總覽／警報紀錄／一週紀錄／問 AI／系統；「即時監測」在 live.tsx
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import QRCode from "qrcode";
 import { Icon } from "../shared/Icon";
 import { LEVEL, TYPE, WD, ago, detail, iso, isNight, linkText, lockWhy, post, powerText, recentAlarm, stamp, when, type Ev, type Log, type Review, type Secret, type State } from "./api";
@@ -12,8 +12,8 @@ export type View = { sign: string; color: string; cls: string; title: string; sa
 export function liveView(st: State | null, log: Log | null): View {
   if (!st) return { sign: "⋯", color: "", cls: "off", title: "正在連線", say: "" };
   if (!st.platform) return { sign: "平台沒開", color: "", cls: "off", title: "平台沒有回應", say: "請在電腦執行 platform/start.sh。" };
-  if (!st.online) return { sign: "離線", color: "", cls: "off", title: "車子現在沒有連線",
-    say: st.status ? `最後一次回報是 ${ago(st.age_s ?? 0)}。斷線時警報會先存在車上，連上再補傳，喇叭不會出聲。` : "還沒收到車子的回報，請確認板子有接電。" };
+  if (!st.online || !st.status) return { sign: "離線", color: "", cls: "off", title: "車子現在沒有連線",
+    say: st.status ? `Wi-Fi 和手機轉送都沒有。最後一次回報是 ${ago(st.age_s ?? 0)}。斷線時警報會先存在車上，連上再補傳，喇叭不會出聲。` : "還沒收到車子的回報，請確認板子有接電。" };
   const al = recentAlarm(log);
   if (al) return { sign: al.type === "test" ? "測試" : "警報", color: "var(--alert)", cls: "alarm",
     title: al.type === "test" ? "剛剛觸發了測試警報" : `${TYPE[al.type] ?? "有狀況"}，請去看看`, say: al.alert?.text ?? "AI 正在寫通知⋯" };
@@ -235,7 +235,7 @@ function NotifyRow() {
 }
 /** 手機轉送：給幫忙的人打開的網址，以及展示用的「假裝沒網路」 */
 function RelayRow({ st }: { st: State | null }) {
-  const r = st?.relay, s = st?.status, on = !!st?.online;
+  const r = st?.relay, s = st?.status, on = !!st?.online || !!st?.phone_near;
   const [msg, setMsg] = useState("");
   const [copied, setCopied] = useState(false);
   const url = r?.url ? `${r.url}/relay` : null;
@@ -245,7 +245,7 @@ function RelayRow({ st }: { st: State | null }) {
   };
   const netOn = async () => {
     setMsg("已送出，等手機把指令帶給車子⋯");
-    try { setMsg((await runCommand("net_on")) ? "車子恢復 Wi-Fi 了。" : "20 秒內沒有回報：手機轉送網頁還開著嗎？"); } catch (e) { setMsg((e as Error).message); }
+    try { setMsg((await runCommand("net_on")) ? "車子恢復 Wi-Fi 了。" : "45 秒內沒有回報：附近有開著 App 或轉送網頁的手機嗎？"); } catch (e) { setMsg((e as Error).message); }
   };
   return (
     <div className="set-row"><div><h3>手機轉送</h3><p className="desc">車子沒網路時，任何人用 Android Chrome 打開這個網址，就能用藍牙幫忙把訊息帶到平台、把指令帶回車子。內容是加密的，幫忙的人看不到。</p></div>
@@ -253,7 +253,7 @@ function RelayRow({ st }: { st: State | null }) {
         {url ? <p className="relay-url"><code>{url}</code>
           <button className="btn ghost small" onClick={() => { navigator.clipboard?.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "已複製" : "複製"}</button></p>
           : <p className="desc">還沒有對外網址：平台啟動時會自動開 Cloudflare 臨時通道，需要先 <code>brew install cloudflared</code>。</p>}
-        {url && <div className="qr-box"><Qr text={url} label="幫忙轉送的網址" /><p className="desc">給幫忙的人掃（Android Chrome）。這個不用登入，也看不到車子的資料。</p></div>}
+        {url && <p className="desc">QR code 在上面「用手機開儀表板」的「給別人幫忙轉送」。</p>}
         <p className="desc">{r?.ago_s != null ? `最後一次有手機轉送：${ago(r.ago_s)}，共 ${r.count} 次。` : "這次啟動後還沒有手機轉送過。"}
           {on && s?.via === "relay" ? "現在車子的狀態是經由手機轉送的。" : ""}</p>
         <p className="desc">展示用：</p>
@@ -269,8 +269,23 @@ function RelayRow({ st }: { st: State | null }) {
 /** 用手機相機掃的 QR code（在電腦上產生，不連外部服務） */
 function Qr({ text, label }: { text: string; label: string }) {
   const [src, setSrc] = useState("");
-  useEffect(() => { QRCode.toDataURL(text, { margin: 1, width: 220, errorCorrectionLevel: "M" }).then(setSrc, () => setSrc("")); }, [text]);
-  return src ? <img className="qr" src={src} width={176} height={176} alt={label} /> : null;
+  useEffect(() => { QRCode.toDataURL(text, { margin: 2, width: 480, errorCorrectionLevel: "M" }).then(setSrc, () => setSrc("")); }, [text]);
+  return src ? <img className="qr" src={src} width={240} height={240} alt={label} /> : null;
+}
+
+/** 幾個 QR code 擠在一起手機會掃錯：一次只顯示一個，用按鈕切換 */
+function QrPicker({ items }: { items: { name: string; text: string; desc: ReactNode }[] }) {
+  const [i, setI] = useState(0);
+  const cur = items[Math.min(i, items.length - 1)];
+  if (!cur) return null;
+  return (
+    <div className="qr-pick">
+      <div className="seg" role="tablist">
+        {items.map((it, k) => <button key={it.name} role="tab" aria-selected={it === cur} className={it === cur ? "on" : ""} onClick={() => setI(k)}>{it.name}</button>)}
+      </div>
+      <div className="qr-box"><Qr text={cur.text} label={cur.name} /><p className="desc">{cur.desc}</p></div>
+    </div>
+  );
 }
 
 /** 手機開儀表板：同一個通道網址的 /app，第一次要輸入登入碼 */
@@ -285,8 +300,31 @@ function PhoneRow({ st }: { st: State | null }) {
           <button className="btn ghost small" onClick={() => { navigator.clipboard?.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "已複製" : "複製"}</button></p>
           : <p className="desc">還沒有對外網址：需要 Cloudflare 臨時通道（<code>brew install cloudflared</code>）。</p>}
         {code && <p className="desc">登入碼：<strong className="login-code">{code}</strong></p>}
-        {url && code && <div className="qr-box"><Qr text={`${url}#code=${code}`} label="用手機相機掃描，自動登入儀表板" />
-          <p className="desc">用手機相機掃這個 QR code，會直接開啟儀表板並自動登入。<br />QR code 裡有登入碼，不要拍給別人。</p></div>}
+        {base && code && <QrPicker items={[
+          ...(st?.phone?.apk ? [{ name: "1. 安裝 App", text: `${base}/scootguard.apk`,
+            desc: <>Android 手機用相機掃，下載 <code>ScootGuard.apk</code> 後點開安裝。第一次 Chrome 會問「要允許安裝不明應用程式嗎」，選允許。<br />只要裝一次；App 更新時再掃一次。</> }] : []),
+          { name: "2. 用 App 開", text: `scootguard://open?url=${encodeURIComponent(base)}&code=${code}`,
+            desc: <>裝好 App 後掃這個：App 會問「改用這個平台網址？」，按「改用」。之後打開 App 就是儀表板，背景也會幫忙被動轉送。<br />平台重開後網址會換，要再掃一次。QR code 裡有登入碼，不要拍給別人。</> },
+          { name: "只用瀏覽器", text: `${url}#code=${code}`,
+            desc: <>沒裝 App 也行：用相機掃，會在 Chrome 開儀表板並自動登入（沒有被動轉送）。<br />QR code 裡有登入碼，不要拍給別人。</> },
+          { name: "給別人幫忙轉送", text: `${base}/relay`,
+            desc: <>給沒裝 App 的人掃（Android Chrome）：開著網頁按一下就能幫忙轉送。不用登入，也看不到車子的資料。</> },
+        ]} />}
+      </div></div>
+  );
+}
+
+/** 被動轉送：裝了 App 的手機在背景聽到車子的藍牙廣播，就回報位置；需要時自動連上去轉送 */
+function SightingRow({ st }: { st: State | null }) {
+  const s = st?.sighting;
+  const osm = s?.lat != null && s?.lon != null ? `https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lon}#map=18/${s.lat}/${s.lon}` : null;
+  return (
+    <div className="set-row"><div><h3>被動轉送（App）</h3><p className="desc">像 AirTag：裝了 App 的手機經過車子旁邊，就會在背景回報「在哪裡看到車子」。車子沒網路時，App 會自動連上去把事件帶出來、把指令帶回去。</p></div>
+      <div>
+        {s ? <>
+          <p className="desc">最後一次有手機看到車子：{ago(s.ago_s)}。當時車子{s.armed ? "已上鎖" : "未上鎖"}，{s.wifi ? "Wi-Fi 正常" : "沒有 Wi-Fi"}{s.queued ? `，有 ${s.queued} 筆事件等著送` : ""}{s.alarm ? "，10 分鐘內有警報" : ""}。</p>
+          {osm ? <p className="desc">手機當時的位置（誤差約 {Math.round(s.acc ?? 0)} 公尺）：<a href={osm} target="_blank" rel="noreferrer">在地圖上看</a></p> : <p className="desc">那支手機沒有提供位置。</p>}
+        </> : <p className="desc">這次啟動後還沒有手機看到車子。</p>}
       </div></div>
   );
 }
@@ -319,7 +357,7 @@ export function SystemPage({ st, big, setBig }: { st: State | null; big: boolean
       <div className="set-row"><div><h3>連線狀態</h3><p className="desc">從車子到通知，每一段現在通不通。</p></div>
         <ul className="sys">
           {row("oneM2M 平台（ACME CSE）", !!st?.platform, "運作中", "沒有回應")}
-          {row("車上節點（ESP32-S3）", on, on ? linkText(s!) : "", "離線")}
+          {row("車上節點（ESP32-S3）", on, on && s ? linkText(s, st?.link) : "", "離線（Wi-Fi 和手機轉送都沒有）")}
           {row("供電", on && !!s!.power, on ? powerText(s!) : "", "不明")}
           {row("傾斜感測（MPU6050）", on && s!.tilt_deg >= 0, "正常", on ? "讀不到" : "不明")}
           {row("GPS（NEO-6M）", on && s!.gps_fix, "已定位", on ? `未定位，看得到 ${s!.sats_view} 顆` : "不明")}
@@ -328,6 +366,7 @@ export function SystemPage({ st, big, setBig }: { st: State | null; big: boolean
         </ul></div>
       <PhoneRow st={st} />
       <RelayRow st={st} />
+      <SightingRow st={st} />
       <OtaRow st={st} />
       <Keys st={st} />
       <NotifyRow />

@@ -17,7 +17,7 @@ class RelayCrypto {
     if (psa_hash_compute(PSA_ALG_SHA_256, (const uint8_t *)s.c_str(), s.length(), h, sizeof(h), &hl) != PSA_SUCCESS) return false;
     psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT;
     psa_set_key_usage_flags(&a, PSA_KEY_USAGE_ENCRYPT | PSA_KEY_USAGE_DECRYPT);
-    psa_set_key_algorithm(&a, PSA_ALG_GCM);
+    psa_set_key_algorithm(&a, PSA_ALG_AEAD_WITH_AT_LEAST_THIS_LENGTH_TAG(PSA_ALG_GCM, 8));   // 轉送用 16 bytes 驗證碼，廣播用 8 bytes
     psa_set_key_type(&a, PSA_KEY_TYPE_AES);
     psa_set_key_bits(&a, 128);
     ready = psa_import_key(&a, h, 16, &key) == PSA_SUCCESS;
@@ -32,6 +32,21 @@ class RelayCrypto {
     if (psa_aead_encrypt(key, PSA_ALG_GCM, out + 1, 12, AAD, sizeof(AAD), plain, n, out + 13, n + 16, &len) != PSA_SUCCESS) return 0;
     return 13 + len;
   }
+  // 藍牙廣播用的小封包（21 bytes，塞得進一般廣播的 31 bytes）：
+  //   0x02 | 開機編號 4 | 計數 4（都是 little-endian）| 密文 4 | 驗證碼 8
+  // 隨機數不放進封包，由「SGB\0＋開機編號＋計數」組成：開機編號只增不減、計數每次加一，所以不會重複。
+  static const size_t BEACON_LEN = 21;
+  bool beacon(uint32_t boot, uint32_t ctr, const uint8_t plain[4], uint8_t out[BEACON_LEN]) {
+    if (!ready) return false;
+    out[0] = 2;
+    memcpy(out + 1, &boot, 4); memcpy(out + 5, &ctr, 4);   // ESP32 是 little-endian
+    uint8_t nonce[12] = {'S', 'G', 'B', 0};
+    memcpy(nonce + 4, out + 1, 8);
+    size_t len = 0;
+    return psa_aead_encrypt(key, PSA_ALG_AEAD_WITH_SHORTENED_TAG(PSA_ALG_GCM, 8), nonce, 12, BAAD, sizeof(BAAD),
+                            plain, 4, out + 9, 12, &len) == PSA_SUCCESS && len == 12;
+  }
+
   // 驗證並解密，失敗回傳 -1；成功時 out 最後補 0，可以當字串用
   int open(const uint8_t *pkt, size_t n, char *out, size_t cap) {
     if (!ready || n < OVERHEAD + 1 || pkt[0] != 1 || n - OVERHEAD >= cap) return -1;
@@ -43,6 +58,7 @@ class RelayCrypto {
 
  private:
   static constexpr uint8_t AAD[3] = {'S', 'G', '1'};
+  static constexpr uint8_t BAAD[3] = {'S', 'G', 'B'};
   mbedtls_svc_key_id_t key = 0;
   bool ready = false;
 };

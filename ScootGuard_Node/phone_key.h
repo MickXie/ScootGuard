@@ -23,7 +23,7 @@ static const BLEUUID RELAY_DOWN("6e7a0003-5c6f-4f4e-9a1b-53636f6f7447");  // 手
 
 class PhoneKey {
  public:
-  static const uint32_t PAIR_MS = 60000, AUTH_MS = 15000, HELLO_MS = 2500, HELPER_MAX_MS = 300000;
+  static const uint32_t PAIR_MS = 60000, AUTH_MS = 15000, HELLO_MS = 6000, HELPER_MAX_MS = 300000;
   static const int SLOTS = 3;     // NimBLE 最多同時 3 個連線
   bool ok = false;
 
@@ -73,6 +73,22 @@ class PhoneKey {
     adv.addServiceUUID(BLEUUID((uint16_t)0x1812));
     adv.setScanResponse(true);
     adv.start();
+  }
+
+  // 被動轉送：把加密的小封包放進廣播（廠商資料，公司編號 0xFFFF 是測試用）。
+  // 名字和「遙控器」標記移到掃描回應，手機的藍牙設定一樣看得到 ScootGuard。
+  void setBeacon(const uint8_t *d, size_t n) {
+    if (!ok) return;
+    BLEAdvertisementData a, r;
+    a.setFlags(BLEAdvFlag::GeneralDisc | BLEAdvFlag::BrEdrNotSupported);
+    a.setManufacturerData(0xFFFF, d, n);
+    r.setName("ScootGuard");
+    r.setAppearance(0x0180);
+    r.addServiceUUID(BLEUUID((uint16_t)0x1812));
+    BLEAdvertising adv = BLE.getAdvertising();
+    adv.setAdvertisementData(a);
+    adv.setScanResponseData(r);
+    if (server.getConnectedCount() < SLOTS) adv.start();   // 換內容要重新開始廣播；連滿時不廣播（原本就是這樣）
   }
 
   void openPairing() { if (!ok) return; pairUntil = millis() + PAIR_MS; pairing = true; BLE.getSecurity().setAuthenticationMode(true, false, true); }

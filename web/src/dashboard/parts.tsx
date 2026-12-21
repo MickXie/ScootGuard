@@ -43,7 +43,7 @@ const WORD: Partial<Record<Command, [IconName, string, string]>> = {
 /** 送出指令，等車子回報同一個編號；20 秒沒回報就當作失敗 */
 export async function runCommand(c: Command, alive: () => boolean = () => true) {
   const { id } = await post<{ id: string }>("/api/command", { cmd: c });
-  const end = Date.now() + 20000;
+  const end = Date.now() + 45000;   // 靠手機轉送時要等廣播（10 秒一次）再連線，比 Wi-Fi 慢
   while (Date.now() < end && alive()) {
     await new Promise((r) => setTimeout(r, 500));
     if ((await api<State>("/api/state").catch(() => null))?.status?.last_cmd === id) return true;
@@ -63,8 +63,8 @@ export function Commands({ st, list, onDone }: { st: State | null; list: Command
     } catch (e) { if (alive.current) setMsg({ t: e instanceof TypeError ? "連不到平台，請確認 start.sh 還在執行" : (e as Error).message, ok: false }); }
     if (alive.current) { setBusy(null); onDone?.(); }
   };
-  const armed = !!st?.status?.armed, off = !!busy || !st?.online, main: Command = armed ? "disarm" : "arm";
-  const note = msg?.t ?? (st && !st.online ? "車子沒有連線，現在不能下指令" : "");
+  const armed = !!st?.status?.armed, off = !!busy || !(st?.online || st?.phone_near), main: Command = armed ? "disarm" : "arm";
+  const note = msg?.t ?? (st && !st.online ? (st.phone_near ? "車子沒有 Wi-Fi：指令會由附近裝了 App 的手機帶過去，要等幾秒" : "車子沒有連線，現在不能下指令") : "");
   return (
     <div className="ctl">
       <button className={`lockbtn${armed ? " on" : ""}`} disabled={off} onClick={() => run(main)}>
@@ -82,7 +82,7 @@ export function Commands({ st, list, onDone }: { st: State | null; list: Command
 /* ---------- 上鎖方式：手機鑰匙、靈敏度、音量 ---------- */
 export function LockCard({ st, onDone }: { st: State | null; onDone?: () => void }) {
   const [busy, setBusy] = useState(false), [err, setErr] = useState("");
-  const s = st?.status, off = busy || !st?.online;
+  const s = st?.status, off = busy || !(st?.online || st?.phone_near);
   const go = async (c: Command) => {
     setBusy(true); setErr("");
     try { if (!(await runCommand(c))) setErr("20 秒內沒有收到車子的回報"); } catch (e) { setErr((e as Error).message); }

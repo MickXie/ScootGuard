@@ -160,10 +160,20 @@ def is_online() -> bool:
     return node["cse"] and node["status"] is not None and time.time() - node["seen"] < OFFLINE_AFTER
 
 
+def link() -> str | None:
+    """車子現在靠什麼連到平台。只要還有資料進來就不算離線，兩條路都斷才是 None。
+    wifi：車子自己用 Wi-Fi 回報；relay：手機連上車子轉送狀態；phone：沒連上，但 2 分鐘內有 App 聽到車子的廣播。"""
+    if is_online():
+        return "relay" if (node["status"] or {}).get("via") == "relay" else "wifi"
+    return "phone" if relay.phone_near() else None
+
+
 def state() -> dict:
-    now, st = time.time(), node["status"]
+    now, st, ln = time.time(), node["status"], link()
+    if ln == "phone" and st:            # 只有廣播時，上鎖狀態以廣播為準（比最後一次完整回報新）
+        st = {**st, "armed": relay.sighting.get("armed", st.get("armed")), "queued": relay.sighting.get("queued", 0), "via": "relay"}
     return {
-        "platform": node["cse"], "online": is_online(),
+        "platform": node["cse"], "online": ln is not None, "link": ln,
         "age_s": round(now - node["seen"], 1) if st else None,
         "status": st, "map": svc.map_link(st), "place": place(st),
         "trace": [[round(t - now, 2), v, tilt] for t, v, tilt in list(trace) if now - t < 60],
@@ -171,9 +181,11 @@ def state() -> dict:
         "keys": {"deepseek": bool(svc.deepseek_key), "anthropic": svc.llm is not None, "telegram": bool(svc.TG_TOKEN)},   # 只說有沒有填，不回傳內容
         "tg_bind": svc.tg_bind(),
         "telegram": bool(svc.TG_TOKEN and svc.tg_chat_id),
-        "phone": {"code": relay.LOGIN_CODE},
+        "phone": {"code": relay.LOGIN_CODE, "apk": relay.APK.is_file()},
         "relay": {"url": relay.relay_url(), "ago_s": round(now - relay.stats["last"]) if relay.stats["last"] else None, "count": relay.stats["count"]},
         "fw": relay.fw_info(),
+        "phone_near": relay.phone_near(),
+        "sighting": {**relay.sighting, "ago_s": round(now - relay.sighting["t"])} if relay.sighting else None,
     }
 
 
@@ -189,8 +201,8 @@ def events() -> dict:
 def send_command(cmd: str) -> tuple[int, dict]:
     if cmd not in COMMANDS | INTERNAL and not OTA_CMD.fullmatch(cmd):
         return 400, {"error": "不認得的指令"}
-    if not is_online():
-        return 409, {"error": "車子現在沒有連線，指令送不到"}
+    if link() is None:
+        return 409, {"error": "車子現在沒有連線（Wi-Fi 和手機轉送都沒有），指令送不到"}
     cid = str(time.time_ns() // 1_000_000)
     r = svc.m2m("POST", f"/cse-in/{svc.NODE}/commands", 4, {"m2m:cin": {"con": f"{cmd} {cid}"}})
     return (200, {"id": cid}) if r.ok else (502, {"error": f"平台沒有收下指令（{r.status_code}）"})

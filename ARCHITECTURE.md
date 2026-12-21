@@ -24,11 +24,13 @@
      │(鑰匙)   │(轉送)                                          │ 臨時通道
 ┌────▼───┐ ┌───▼──────────┐   HTTPS   ┌─────────────────────────┴──┐
 │車主手機│ │幫忙的手機    │──────────▶│ Cloudflare（xxx.trycloudflare.com）│◀── 車主手機開儀表板
-└────────┘ │Android Chrome│           └────────────────────────────┘     （要登入碼）
+└────────┘ │ScootGuard App│           └────────────────────────────┘     （App 或瀏覽器，要登入碼）
+           │或 Chrome 網頁│
            └──────────────┘
+ 車子一直在藍牙廣播加密狀態；裝了 App 的手機在背景聽到就回報位置，需要時才連上去轉送。
 ```
 
-平常只走實線上面那一條：節點 ⇄ Wi-Fi ⇄ CSE。車子沒網路時，才改由「幫忙的手機」轉送。
+平常只走最上面那一條：節點 ⇄ Wi-Fi ⇄ CSE。車子沒網路時，自動改由「幫忙的手機」轉送；Wi-Fi 回來就自動用回 Wi-Fi，兩邊不用手動切換。
 
 ## 2. 元件和埠
 
@@ -40,9 +42,10 @@
 | 網頁後端 | `platform/web_server.py` | `127.0.0.1:8088` | 只有這台電腦 |
 | 轉送入口 | `platform/relay.py`（`RelayWeb`） | `127.0.0.1:8091` | 經 Cloudflare 對外 |
 | 韌體下載 | `platform/relay.py`（`OtaFile`） | `0.0.0.0:8092` | 同一個 Wi-Fi；要權杖 |
-| Cloudflare 臨時通道 | `cloudflared`（`start.sh` 啟動） | `https://隨機.trycloudflare.com` → 8091 | 網際網路 |
+| Cloudflare 臨時通道 | `cloudflared`（`start.sh` 啟動，平台重開時沿用） | `https://隨機.trycloudflare.com` → 8091 | 網際網路 |
+| Android App | `android/`（Java） | 手機 | 打開是儀表板；背景被動轉送 |
 
-`./platform/start.sh` 一次把 CSE、警報服務、網頁、轉送入口、韌體下載、Cloudflare 通道全部開起來。關掉終端機就全部停止。
+`./platform/start.sh` 一次把 CSE、警報服務、網頁、轉送入口、韌體下載、Cloudflare 通道全部開起來。關掉終端機會停止平台，但**通道不會關**（另開工作階段，pid 存在 `platform/.cloudflared.pid`），下次啟動沿用同一個網址。
 
 ## 3. 每一條連線怎麼做
 
@@ -90,7 +93,7 @@
 | UP | `…0002` | 手機讀 | 車子要送出的加密封包 |
 | DOWN | `…0003` | 手機寫 | 平台回覆的加密封包；或 1 byte 的 `h`（打招呼） |
 
-- 手機連上後 2.5 秒內寫一個 `h`，節點就把它當「幫忙的」，不會要求配對。不寫的連線會被要求配對，也就是車主手機的路線。
+- 手機連上後 6 秒內寫一個 `h`，節點就把它當「幫忙的」，不會要求配對。不寫的連線會被要求配對，也就是車主手機的路線。
 - 幫忙的連線最多連 5 分鐘就斷開，讓別人也能幫忙。
 
 **封包格式**：`0x01 | 12 bytes 隨機數 | AES-128-GCM 密文＋16 bytes 驗證碼`，附加資料是 `SG1`。
@@ -125,9 +128,37 @@
 - **實測（2026-12-21）**：用 Mac 藍牙跑和網頁一樣的流程（`tools/ble_helper.py`，Python bleak）。車子關掉 Wi-Fi 後，狀態改由藍牙轉送，33 次全部成功；網頁送「恢復網路」，6.3 秒經藍牙到車子。**Android Chrome 的網頁本身未實測。iPhone 的瀏覽器不支援 Web Bluetooth。**
 - 展示用：網頁「系統」頁可以讓車子「假裝沒網路」（`net_off`），按「恢復網路」（`net_on`）時，指令只能靠轉送帶回去。
 
+### 3.5b 被動轉送（Android App，像 AirTag）
+
+網頁轉送要有人開著網頁按一下。App 改成在背景自動做：
+
+1. **車子廣播**（`beaconTick()`，每 10 秒或狀態變了）：在藍牙廣播的「廠商資料」（公司編號 `0xFFFF`，測試用）放 21 bytes：
+   `0x02 | 開機編號 4 | 計數 4（little-endian）| 密文 4 | 驗證碼 8`。
+   - 明文 4 bytes：旗標（1 上鎖、2 Wi-Fi 連得到平台、4 假裝沒網路、8 十分鐘內有警報）、待送事件數、距離上次警報幾分鐘（255＝沒有）、保留。
+   - AES-128-GCM，金鑰和轉送一樣；驗證碼縮短成 8 bytes 才塞得進一般廣播的 31 bytes。隨機數不放封包，用 `SGB\0`＋開機編號＋計數組成，開機編號只增不減、計數每次加一，不會重複。附加資料 `SGB`。
+   - 名字 `ScootGuard` 和「遙控器」標記移到掃描回應，手機鑰匙照常。
+2. **App 聽廣播**（`RelayService`，前景服務，通知列顯示「幫忙轉送中」）：只掃「廠商 0xFFFF、第一個 byte 是 2」的廣播，有篩選條件 Android 才准螢幕關著也掃。聽到新的就 `POST 通道網址/api/beacon`，內容 `{"p": base64, "lat", "lon", "acc"}`（手機自己的位置）。
+3. **平台判斷**（`handle_beacon()`）：驗證，比最新開機還舊的丟掉；同一則只記一次（`fresh(boot,"b",計數)`）。記下「最後一次有手機看到車子」：時間、手機位置、車子旗標，網頁「系統」頁看得到。回覆 `{"connect": 要不要連過去}`：車子自己有 Wi-Fi 就不用；沒 Wi-Fi 時，有事件要送、或有新指令車子還沒做才要。
+4. **App 連上去轉送**：和網頁一樣的流程（寫 `h` → 讀 UP → `POST /api/relay` → 寫 DOWN），每輪約 1.2 秒。`/api/relay` 多回一個 `more`（還有事件、或指令剛帶過去等回報），`false` 就斷開。最多 25 輪或 60 秒，斷開後 15 秒內不再連。
+5. **只要還有資料進來就不算離線**（`web_server.link()`）：
+   | `link` | 條件 | 網頁顯示 |
+   |---|---|---|
+   | `wifi` | 車子自己用 Wi-Fi 回報（20 秒內） | Wi-Fi -xx dBm |
+   | `relay` | 手機連上車子轉送狀態（20 秒內） | 手機藍牙轉送 |
+   | `phone` | 都沒有，但 2 分鐘內有 App 聽到車子的廣播（`phone_near()`） | 附近手機聽得到（藍牙廣播）；上鎖狀態以廣播為準 |
+   | `None` | 以上都沒有 | 離線（Wi-Fi 和手機轉送都沒有） |
+
+   不是 `None` 就收下指令，等手機帶過去；儀表板按鈕不會變灰，最多等 45 秒回報。Telegram「現在狀況」也照這個判斷。
+
+- 手機看不到內容：廣播和封包都加密，App 只是搬運。App 沒有金鑰。
+- App 打開就是儀表板（WebView 開「通道網址/app」），第一次掃「2. 用 App 開」的 QR code（`scootguard://open?url=…&code=…`）記住網址。換網址前會跳視窗讓使用者確認，避免別人的連結默默把位置送到別的伺服器。
+- 安裝：平台在 `通道網址/scootguard.apk` 提供安裝檔（不用登入，檔案裡沒有密碼或網址），「系統」頁有 QR code。
+- **實測（2026-12-21，三星 Android 17）**：背景看到車子、回報位置（誤差約 55 公尺）✓；車子 `net_off` 後 App 自動連上，把狀態帶回平台 ✓；「恢復網路」第一次被平台以「車子沒連線」拒絕，已修正（第 5 點），**修正後未實測**。
+- 只有 Android。iPhone 不准一般 App 在背景一直掃藍牙。
+
 ### 3.6 Cloudflare 臨時通道與手機開儀表板（8091）
 
-- `start.sh` 執行 `cloudflared tunnel --url http://127.0.0.1:8091`，取得隨機的 `https://….trycloudflare.com`，存到 `platform/.relay_url`。不用帳號，**網址每次啟動都會換**。
+- `start.sh` 執行 `cloudflared tunnel --url http://127.0.0.1:8091`，取得隨機的 `https://….trycloudflare.com`，存到 `platform/.relay_url`。不用帳號。通道在另一個工作階段跑，**平台重開沿用同一個網址**；電腦重開機或通道掛掉才會換（新通道約 1–3 分鐘後外面才連得到）。`./platform/start.sh --new-url` 強制換。
 - 8091 依網址分開處理：
 
 | 網址 | 要登入？ | 內容 |
@@ -135,11 +166,12 @@
 | `/relay` | 不用 | 轉送網頁 |
 | `/` | 不用 | 沒登入是轉送網頁；登入後是首頁 |
 | `/login`、`/assets/*` | 不用 | 登入頁、網頁用的 JS／CSS |
-| `POST /api/relay` | 不用（封包本身有加密驗證） | 轉送 |
+| `POST /api/relay`、`POST /api/beacon` | 不用（封包本身有加密驗證） | 轉送、被動轉送的廣播 |
+| `/scootguard.apk` | 不用 | App 安裝檔（沒有密碼或網址） |
 | `POST /api/login` | — | 送登入碼 |
 | `/app`、`/api/state`、`/api/events`、其他 `POST /api/*` | 要 | 儀表板；8091 在本機轉給 8088 |
 
-- **登入碼**：8 位數字，每次啟動平台重新產生，只印在終端機和電腦上的儀表板「系統」頁。
+- **登入碼**：8 位數字，存在 `platform/.login_code`（權限 600，不 commit），平台重開不變。只印在終端機和電腦上的儀表板「系統」頁。要換：刪掉檔案再重開平台。
 - **QR code**：「系統」頁在電腦上產生（`qrcode` 套件，不連外部服務），內容是 `通道網址/app#code=登入碼`。`#` 後面不會送到伺服器，也不會留在 Cloudflare 的紀錄；登入頁讀到後自動送出，再把它從網址列拿掉。
 - 登入成功給一個 30 天的 cookie `sg_s`（HttpOnly、Secure、SameSite=Strict），平台只存它的 SHA-256（`platform/.phone_sessions.json`）。POST 會檢查 `Origin` 是同一個網址。
 - **輸錯**：同一個來源（Cloudflare 給的 `CF-Connecting-IP`）錯 5 次鎖 10 分鐘；所有來源加總錯 50 次才全部鎖。別人亂猜不會把車主鎖在外面。
@@ -180,6 +212,14 @@
 → 節點 2 秒內讀到 → 播「我在這裡」→ status.last_cmd 回報
 ```
 
+**車子沒網路、旁邊有裝 App 的手機（不用打開）**
+
+```
+節點廣播加密狀態（10 秒一次）→ App 在背景聽到 → POST /api/beacon（附手機位置）
+→ 平台：車子沒 Wi-Fi 而且有事件或新指令 → 回 connect:true
+→ App 連上車子，跑下面那段轉送 → 平台說不用了（more:false）就斷開
+```
+
 **車子沒網路、旁邊有人開轉送網頁**
 
 ```
@@ -196,6 +236,9 @@
 | 手機儀表板 | 登入碼、HttpOnly cookie、Origin 檢查、依來源鎖定 | 登入碼顯示在電腦上，拿到電腦的人就能登入 |
 | 轉送 | AES-GCM 加密驗證、開機編號只增不減、指令編號只增不減 | 幫忙的人可以「不送」（延遲或丟掉訊息），但不能偽造 |
 | 藍牙位置 | 轉送最多佔 2 個 | 有人不斷重連還是會佔住那 2 個 |
+| 被動轉送廣播 | 加密＋8 bytes 驗證碼、開機編號和計數防重放 | 廣播一直在送，別人知道附近有一台 ScootGuard（但看不到內容）；8 bytes 驗證碼比 16 bytes 弱，但每次猜錯都要等下一則廣播 |
+| App 換網址 | 跳視窗讓使用者確認 | 使用者自己按了「改用」就會換 |
+| 登入碼固定 | 存檔不再每次換，方便手機 | 外流要自己刪檔換新；依來源錯 5 次鎖 10 分鐘仍有效 |
 | 遠端更新 | SHA-256、要權杖下載、120 秒自動退回 | 韌體沒有簽章，拿到權杖的人可以做出能裝的韌體 |
 | 手機鑰匙 | 藍牙配對 | 不能防中繼攻擊 |
 
@@ -204,6 +247,7 @@
 ```bash
 c++ -std=c++17 tests/logic_test.cpp -o /tmp/t && /tmp/t     # 上鎖、搖晃、移走的判斷
 platform/.venv/bin/python tests/platform_test.py           # 警報服務（AI 壞掉也要能通知）
-platform/.venv/bin/python tests/relay_test.py              # 轉送加密、防重放、登入鎖定（18 項）
+platform/.venv/bin/python tests/relay_test.py              # 轉送加密、防重放、登入鎖定、被動轉送廣播（29 項）
+cd android && ./gradlew assembleDebug                      # App（JAVA_HOME 指到 Android Studio 的 jbr）
 cd web && npx tsc --noEmit -p . && npm run build           # 網頁
 ```

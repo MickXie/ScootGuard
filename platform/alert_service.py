@@ -525,13 +525,13 @@ STALE_S = 60     # 電腦沒開時傳的控制訊息，之後才收到就不執�
 
 def status_text() -> str:
     """現在狀況：直接由程式回答，不用等 AI。"""
-    if not web_server.is_online():
-        return "車子現在沒有連線。"
+    if web_server.link() is None:
+        return "車子現在沒有連線（Wi-Fi 和手機轉送都沒有）。"
     st = web_server.node["status"]
     phone = {"near": "手機在附近", "away": "手機不在附近", "pairing": "等待手機配對", "none": "還沒配對手機"}.get(st.get("phone"), "")
     last = next((e for e in reversed(recent_events(200)) if e.get("type") != "test" and e.get("level", 0) >= 2), None)
     what = {"vibration": "被搖晃", "tipover": "傾倒", "moved": "離開停車位置"}.get((last or {}).get("type"), "")
-    return "\n".join(filter(None, [f"{'已上鎖' if st['armed'] else '未上鎖'}，車子連線中。", f"{phone}。" if phone else "",
+    return "\n".join(filter(None, [f"{'已上鎖' if st['armed'] else '未上鎖'}，車子連線中{'（經手機藍牙轉送）' if web_server.link() != 'wifi' else ''}。", f"{phone}。" if phone else "",
                                    f"最近一次警報：{last['received_at'][5:16]}，{what}。" if last else "還沒有警報紀錄。"]))
 
 
