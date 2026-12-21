@@ -64,7 +64,7 @@ public class MainActivity extends Activity {
             @JavascriptInterface
             public String pairKey() {
                 android.bluetooth.BluetoothDevice d = RelayService.lastDevice;
-                if (d == null || System.currentTimeMillis() - RelayService.lastRssiAt > 60000) return "no_device";
+                if (d == null || System.currentTimeMillis() - RelayService.lastVerifiedAt > 60000) return "no_device";
                 try {
                     if (d.getBondState() == android.bluetooth.BluetoothDevice.BOND_BONDED) return "bonded";
                     return d.createBond() ? "started" : "failed";
