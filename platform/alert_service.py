@@ -173,6 +173,7 @@ QA_SYSTEM = (
     "不要出現程式欄位名稱或英文代號（例如 armed、level、tilt_deg），改用一般人的說法。"
     "type：vibration 是被搖晃，tipover 是傾倒，moved 是離開停車位置，test 是車主自己按的測試，不算有人動車。"
     "level：1 只是輕碰，2 是第一次警報，3 是再犯，4 是持續騷擾。不要猜測是誰或為什麼。"
+    "事件紀錄已經整理成中文，每行一筆、由舊到新；標「車主標記：誤報」的不算有人動車，標「模擬」的是測試資料。"
     "不要寫出經緯度或網址（系統會自動附上地圖連結）。"
 )
 
@@ -189,6 +190,26 @@ def map_link(d: dict | None) -> str | None:
 def no_coords(d: dict | None) -> dict | None:
     """送給 AI 前拿掉座標：AI 只需要知道有沒有定位，地圖連結由程式附上。"""
     return {k: v for k, v in d.items() if k not in ("lat", "lon")} if d else d
+
+
+def events_text(events: list[dict]) -> str:
+    """把事件整理成一行一筆的中文，AI 才不會看錯哪筆是哪筆；車主標記的誤報也一起附上。"""
+    reviews = web_server.load(web_server.REVIEWS)
+    kinds = {"vibration": "被搖晃", "tipover": "傾倒", "moved": "離開停車位置", "test": "車主自己按的測試（不算有人動車）"}
+    levels = {1: "輕碰", 2: "第一次警報", 3: "再犯", 4: "持續騷擾"}
+    out = []
+    for e in events:
+        parts = [str(e.get("received_at", ""))[5:19], kinds.get(e.get("type"), str(e.get("type")))]
+        if e.get("type") != "test":
+            parts.append(levels.get(e.get("level"), ""))
+            if e.get("duration_s"):
+                parts.append(f"持續 {e['duration_s']} 秒")
+            if (e.get("tilt_deg") or -1) >= 0:
+                parts.append(f"傾斜 {e['tilt_deg']} 度")
+        mark = {"false_alarm": "車主標記：誤報", "confirmed": "車主標記：真的有人"}.get(reviews.get(str(e.get("id"))))
+        parts += [f"〔{mark}〕" if mark else "", "〔模擬〕" if e.get("sim") else ""]
+        out.append("　".join(p for p in parts if p))
+    return "\n".join(out) or "（沒有紀錄）"
 
 
 def latest_status() -> dict | None:
@@ -382,7 +403,7 @@ def ask_deepseek(system: str, prompt: str) -> str | None:
     global llm_ok, llm_note
     try:
         r = requests.post(DEEPSEEK_URL + "/chat/completions", headers={"Authorization": f"Bearer {deepseek_key}"}, timeout=40,
-                          json={"model": DEEPSEEK_MODEL, "max_tokens": 1024, "thinking": {"type": "disabled"},
+                          json={"model": DEEPSEEK_MODEL, "max_tokens": 1024, "temperature": 0.3, "thinking": {"type": "disabled"},
                                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]})
         if r.ok:
             return clean(r.json()["choices"][0]["message"]["content"] or "") or None
@@ -541,7 +562,7 @@ def answer(text: str) -> dict:
         return {"text": where_text(), "by": "system"}
     events, st = recent_events(), latest_status()
     prompt = (f"現在時間：{datetime.now():%Y-%m-%d %H:%M}\n最新狀態：{json.dumps(no_coords(st), ensure_ascii=False)}\n"
-              f"事件紀錄（JSON，每行一筆）：\n{json.dumps([no_coords(e) for e in events], ensure_ascii=False)}\n\n車主的問題：{text}")
+              f"事件紀錄：\n{events_text(events)}\n\n車主的問題：{text}")
     name = ai_name()
     out = ask_llm(QA_SYSTEM, prompt)
     if out is None:
