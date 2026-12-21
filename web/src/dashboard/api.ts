@@ -4,10 +4,12 @@ export type NodeStatus = {
   tilt_deg: number; queued: number; thr?: number; sens?: number; vol?: number; auto?: boolean; lock_by?: "manual" | "phone" | "boot";
   phone?: "none" | "pairing" | "near" | "away"; phone_rssi?: number | null; rssi?: number; last_cmd?: string; uptime_s: number;
 };
+export type Secret = "deepseek" | "anthropic" | "telegram";
 export type State = {
   platform: boolean; online: boolean; age_s: number | null; status: NodeStatus | null; map: string | null;
   trace: [number, number, number][];           // [幾秒前（負數）, 0.5 秒內的最大搖晃幅度（g）, 傾斜角]
-  llm: string | null; llm_ok: boolean; llm_note?: string; deepseek?: boolean; telegram: boolean;
+  llm: string | null; llm_ok: boolean; llm_note?: string; telegram: boolean;
+  keys?: Record<Secret, boolean>; tg_bind?: { cmd: string; url: string | null } | null;
 };
 export type Review = "pending" | "confirmed" | "false_alarm";
 export type Ev = {

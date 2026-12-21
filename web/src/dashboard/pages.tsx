@@ -1,7 +1,7 @@
 // 分頁：總覽／警報紀錄／一週紀錄／問 AI／系統；「即時監測」在 live.tsx
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../shared/Icon";
-import { LEVEL, TYPE, WD, ago, detail, iso, isNight, lockWhy, post, recentAlarm, stamp, when, type Ev, type Log, type Review, type State } from "./api";
+import { LEVEL, TYPE, WD, ago, detail, iso, isNight, lockWhy, post, recentAlarm, stamp, when, type Ev, type Log, type Review, type Secret, type State } from "./api";
 import { Card, Commands, Kpi, Location, Num, Pill } from "./parts";
 
 /* =================== 總覽 =================== */
@@ -183,24 +183,41 @@ export function AskPage({ st, msgs, setMsgs }: { st: State | null; msgs: Msg[]; 
 export type { Msg };
 
 /* =================== 系統 =================== */
-function AiKey({ st }: { st: State | null }) {
+function KeyForm({ st, name, label, hint, get, children }: { st: State | null; name: Secret; label: string; hint: string; get: [string, string]; children?: React.ReactNode }) {
   const [key, setKey] = useState(""), [busy, setBusy] = useState(false), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
-  const save = async (k: string) => {
+  const has = !!st?.keys?.[name], id = `key-${name}`;
+  const save = async (value: string) => {
     setBusy(true); setMsg(null);
-    try { await post("/api/key", { deepseek: k }); setKey(""); setMsg({ ok: true, t: k ? "金鑰可以用，已經開始使用 DeepSeek。" : "已移除 DeepSeek 金鑰。" }); }
+    try { await post("/api/key", { name, value }); setKey(""); setMsg({ ok: true, t: value ? "已確認可以用，並存好了。" : "已移除。" }); }
     catch (e) { setMsg({ ok: false, t: e instanceof TypeError ? "連不到平台，請確認 start.sh 還在執行。" : `沒有存：${(e as Error).message}。` }); }
     setBusy(false);
   };
   return (
-    <div className="set-row"><div><h3>AI 金鑰</h3><p className="desc">用 DeepSeek 寫通知和回答問題。沒有填就用這台電腦的 Claude。</p></div>
-      <form className="aikey" onSubmit={(e) => { e.preventDefault(); save(key.trim()); }}>
-        <label htmlFor="dskey">DeepSeek API key</label>
-        <div><input id="dskey" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={st?.deepseek ? "已設定，貼上新的可以更換" : "貼上 sk- 開頭的金鑰"} autoComplete="off" spellCheck={false} />
-          <button className="btn" disabled={busy || !key.trim()}>{busy ? "確認中" : "儲存"}</button>
-          {st?.deepseek && <button type="button" className="btn ghost" disabled={busy} onClick={() => save("")}>移除</button>}</div>
-        <small>金鑰只存在這台電腦的 platform/secrets.env，不會上傳到 GitHub，網頁也不會再顯示出來。</small>
-        {msg && <p className={msg.ok ? "msg ok" : "msg err"} role="status">{msg.t}</p>}
-      </form></div>
+    <form className="keyform" onSubmit={(e) => { e.preventDefault(); save(key.trim()); }}>
+      <label htmlFor={id}>{label}{has && <Pill kind="ok">已設定</Pill>}</label>
+      <div><input id={id} type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={has ? "貼上新的可以更換" : "貼在這裡"} autoComplete="off" spellCheck={false} />
+        <button className="btn" disabled={busy || !key.trim()}>{busy ? "確認中" : "儲存"}</button>
+        {has && <button type="button" className="btn ghost" disabled={busy} onClick={() => save("")}>移除</button>}</div>
+      <small>{hint}<a href={get[1]} target="_blank" rel="noreferrer">{get[0]}</a></small>
+      {msg && <p className={msg.ok ? "msg ok" : "msg err"} role="status">{msg.t}</p>}
+      {children}
+    </form>
+  );
+}
+function Keys({ st }: { st: State | null }) {
+  const [tip, setTip] = useState<{ ok: boolean; t: string } | null>(null);
+  const test = () => post("/api/telegram_test", {}).then(() => setTip({ ok: true, t: "已送出，請看手機。" })).catch((e) => setTip({ ok: false, t: `${(e as Error).message}。` }));
+  return (
+    <div className="set-row"><div><h3>金鑰設定</h3><p className="desc">存好馬上生效，不用重開。只存在這台電腦的 platform/secrets.env，不會上傳到 GitHub，網頁也不會再顯示內容。</p></div>
+      <div className="keys">
+        <KeyForm st={st} name="deepseek" label="DeepSeek API key" hint="寫通知和回答問題，有填就優先用它。" get={["申請金鑰", "https://platform.deepseek.com/api_keys"]} />
+        <KeyForm st={st} name="anthropic" label="Claude API key（選填）" hint="沒有 DeepSeek 時使用。兩個都沒填，就用這台電腦登入的 Claude Code。" get={["申請金鑰", "https://platform.claude.com"]} />
+        <KeyForm st={st} name="telegram" label="Telegram 機器人 token" hint="在 Telegram 找 BotFather，傳 /newbot 就會拿到。" get={["開啟 BotFather", "https://t.me/BotFather"]}>
+          {st?.tg_bind && <p className="advice"><Icon name="phone" /><span><b>還差一步：綁定你的手機</b>用手機傳 <code>{st.tg_bind.cmd}</code> 給你的機器人{st.tg_bind.url && <>，或<a href={st.tg_bind.url} target="_blank" rel="noreferrer">打開機器人</a>按「開始」</>}。完成後這裡會自己更新。</span></p>}
+          {st?.telegram && <div><button type="button" className="btn ghost" onClick={test}>傳一則測試訊息</button></div>}
+          {st?.telegram && tip && <p className={tip.ok ? "msg ok" : "msg err"} role="status">{tip.t}</p>}
+        </KeyForm>
+      </div></div>
   );
 }
 export function SystemPage({ st, big, setBig }: { st: State | null; big: boolean; setBig: (b: boolean) => void }) {
@@ -217,7 +234,7 @@ export function SystemPage({ st, big, setBig }: { st: State | null; big: boolean
           {row("AI 通知與問答", !!st?.llm_ok, st?.llm ?? "", `${st?.llm_note || "沒有設定"}，暫用範本`)}
           {row("Telegram 推播", !!st?.telegram, "已綁定", "還沒設定，通知只顯示在這裡")}
         </ul></div>
-      <AiKey st={st} />
+      <Keys st={st} />
       <div className="set-row"><div><h3>顯示</h3><p className="desc">投影或遠一點看的時候，把字放大。</p></div>
         <div><label className="switch"><span>字放大</span><input type="checkbox" checked={big} onChange={(e) => setBig(e.target.checked)} /></label></div></div>
       <div className="set-row about"><div><h3>警報規則</h3></div><div>

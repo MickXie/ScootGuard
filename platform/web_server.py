@@ -126,7 +126,8 @@ def state() -> dict:
         "status": st, "map": svc.map_link(st),
         "trace": [[round(t - now, 2), v, tilt] for t, v, tilt in list(trace) if now - t < 60],
         "llm": svc.ai_name(), "llm_ok": svc.llm_ok, "llm_note": svc.llm_note,
-        "deepseek": bool(svc.deepseek_key),          # 只說有沒有填，不回傳金鑰
+        "keys": {"deepseek": bool(svc.deepseek_key), "anthropic": svc.llm is not None, "telegram": bool(svc.TG_TOKEN)},   # 只說有沒有填，不回傳內容
+        "tg_bind": svc.tg_bind(),
         "telegram": bool(svc.TG_TOKEN and svc.tg_chat_id),
     }
 
@@ -202,9 +203,12 @@ class Web(BaseHTTPRequestHandler):
             if self.path == "/api/review" and b.get("status") in ("confirmed", "false_alarm", "pending"):
                 store(REVIEWS, str(b["id"]), b["status"])
                 return self.js({"ok": True, "tuned": tune_from_reviews()})
-            if self.path == "/api/key" and isinstance(b.get("deepseek"), str):
-                problem = svc.set_deepseek_key(b["deepseek"].strip())
+            if self.path == "/api/key" and b.get("name") in svc.SECRETS and isinstance(b.get("value"), str):
+                problem = svc.set_secret(b["name"], b["value"].strip())
                 return self.js({"error": problem} if problem else {"ok": True}, 400 if problem else 200)
+            if self.path == "/api/telegram_test":
+                sent = svc.tg_send("ScootGuard 測試訊息：Telegram 推播正常。")
+                return self.js({"ok": True} if sent else {"error": "沒有送出，請確認已經綁定"}, 200 if sent else 502)
             if self.path == "/api/ask" and str(b.get("q", "")).strip():
                 return self.js(svc.answer(str(b["q"]).strip()[:500]))
         except requests.RequestException:

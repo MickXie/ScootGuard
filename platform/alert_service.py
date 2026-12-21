@@ -56,7 +56,8 @@ tg_chat_id = os.environ.get("TELEGRAM_CHAT_ID", "") or (
     CHAT_ID_FILE.read_text().strip() if CHAT_ID_FILE.exists() else ""
 )
 llm = anthropic.Anthropic() if os.environ.get("ANTHROPIC_API_KEY") else None
-deepseek_key = os.environ.get("DEEPSEEK_API_KEY", "")   # 網頁「系統」頁也可以填
+deepseek_key = os.environ.get("DEEPSEEK_API_KEY", "")   # 這些金鑰都可以在網頁「系統」頁填
+tg_bot = ""      # 機器人的使用者名稱
 BIND_CODE = f"{secrets.randbelow(1_000_000):06d}"  # 每次啟動產生的一次性綁定碼
 
 
@@ -181,6 +182,10 @@ ALERT_SYSTEM = (
 QA_SYSTEM = (
     "你是 ScootGuard 機車防盜系統的助理，用繁體中文、簡短回答車主關於自己機車的問題。"
     "只能根據提供的事件紀錄和最新狀態回答；紀錄裡沒有的就說不知道。"
+    "先直接回答問題，再補一兩句重點，全部不超過 100 字，不要條列。"
+    "不要出現程式欄位名稱或英文代號（例如 armed、level、tilt_deg），改用一般人的說法。"
+    "type：vibration 是被搖晃，tipover 是傾倒，moved 是離開停車位置，test 是車主自己按的測試，不算有人動車。"
+    "level：1 只是輕碰，2 是第一次警報，3 是再犯，4 是持續騷擾。不要猜測是誰或為什麼。"
     "不要寫出經緯度或網址（系統會自動附上地圖連結）。"
 )
 
@@ -251,25 +256,83 @@ def deepseek_problem(key: str) -> str:
         return "連不上 DeepSeek，請檢查網路"
 
 
-def set_deepseek_key(key: str) -> str:
-    """網頁填的 key：先確認能用，再存進 secrets.env。空字串代表移除。回傳錯誤訊息，成功是空字串。"""
-    global deepseek_key
-    if key:
-        if not re.fullmatch(r"[A-Za-z0-9_-]{16,200}", key):
-            return "金鑰格式不對，請重新複製一次"
-        if problem := deepseek_problem(key):
-            return problem
+def anthropic_problem(key: str) -> str:
+    """列出模型來確認 key 能不能用（不花錢）。"""
+    try:
+        anthropic.Anthropic(api_key=key, timeout=10, max_retries=0).models.list(limit=1)
+        return ""
+    except anthropic.AuthenticationError:
+        return "Claude API 金鑰無效"
+    except anthropic.APIStatusError as e:
+        return f"Claude API 暫時不能用（{e.status_code}）"
+    except anthropic.APIConnectionError:
+        return "連不上 Claude API，請檢查網路"
+
+
+def telegram_problem(token: str) -> str:
+    """用 getMe 確認 token，順便記下機器人的名字（綁定連結要用）。"""
+    global tg_bot
+    try:
+        r = requests.get(f"https://api.telegram.org/bot{token}/getMe", timeout=10)
+        if r.status_code in (401, 404):
+            return "Telegram token 無效"
+        if not r.ok:
+            return f"Telegram 暫時不能用（{r.status_code}）"
+        tg_bot = r.json()["result"]["username"]
+        return ""
+    except (requests.RequestException, ValueError, KeyError):   # 例外訊息含 token，不印出來
+        return "連不上 Telegram，請檢查網路"
+
+
+def save_secrets(**values: str) -> None:
+    """改寫 secrets.env 裡的幾個設定，其他行不動。"""
     f = HERE / "secrets.env"
     src = f if f.exists() else HERE / "secrets.env.example"
-    lines = [l for l in src.read_text(encoding="utf-8").splitlines() if not l.strip().startswith("DEEPSEEK_API_KEY=")]
+    lines = [l for l in src.read_text(encoding="utf-8").splitlines() if l.split("=", 1)[0].strip() not in values]
     tmp = f.with_suffix(".env.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # 只有自己的帳號能讀
     with os.fdopen(fd, "w", encoding="utf-8") as out:
-        out.write("\n".join([*lines, f"DEEPSEEK_API_KEY={key}"]) + "\n")
+        out.write("\n".join([*lines, *(f"{k}={v}" for k, v in values.items())]) + "\n")
     tmp.replace(f)
-    deepseek_key = key
-    check_llm()
+
+
+SECRETS = {   # 名稱: (環境變數, 格式, 檢查方法)
+    "deepseek": ("DEEPSEEK_API_KEY", r"[A-Za-z0-9_-]{16,200}", deepseek_problem),
+    "anthropic": ("ANTHROPIC_API_KEY", r"[A-Za-z0-9_-]{16,300}", anthropic_problem),
+    "telegram": ("TELEGRAM_BOT_TOKEN", r"\d{5,15}:[A-Za-z0-9_-]{20,100}", telegram_problem),
+}
+secret_lock = threading.Lock()
+
+
+def set_secret(name: str, key: str) -> str:
+    """網頁填的金鑰：先確認能用，再存檔並立刻生效。空字串代表移除。回傳錯誤訊息，成功是空字串。"""
+    global deepseek_key, llm, TG_TOKEN, tg_chat_id
+    env, form, problem_of = SECRETS[name]
+    if key:
+        if not re.fullmatch(form, key):
+            return "格式不對，請重新複製一次"
+        if problem := problem_of(key):
+            return problem
+    with secret_lock:
+        save_secrets(**{env: key})
+        if name == "deepseek":
+            deepseek_key = key
+        elif name == "anthropic":
+            llm = anthropic.Anthropic(api_key=key) if key else None
+        elif key != TG_TOKEN:                       # 換了機器人就要重新綁定
+            save_secrets(TELEGRAM_CHAT_ID="")
+            CHAT_ID_FILE.unlink(missing_ok=True)
+            TG_TOKEN, tg_chat_id = key, ""
+    if name != "telegram":
+        check_llm()
     return ""
+
+
+def tg_bind() -> dict | None:
+    """有 token 但還沒綁定時，給網頁顯示的綁定方式。"""
+    if not TG_TOKEN or tg_chat_id:
+        return None
+    return {"cmd": f"/bind {BIND_CODE}", "url": f"https://t.me/{tg_bot}?start={BIND_CODE}" if tg_bot else None}
 
 
 def check_llm() -> bool:
@@ -422,28 +485,44 @@ def answer(text: str) -> dict:
 
 
 def tg_poll_loop() -> None:
-    global tg_chat_id
-    offset = 0
+    """一直執行；token 可以隨時在網頁填或更換。"""
+    global tg_chat_id, BIND_CODE
+    offset, token, wrong = 0, "", 0
     while True:
+        if token != TG_TOKEN:
+            token, offset = TG_TOKEN, 0
+            if token and not tg_bot:
+                telegram_problem(token)
+        if not token:
+            time.sleep(1)
+            continue
+        wait = 25 if tg_chat_id else 5              # 還沒綁定時查快一點
         try:
-            r = requests.get(f"https://api.telegram.org/bot{TG_TOKEN}/getUpdates",
-                             params={"timeout": 30, "offset": offset}, timeout=40).json()
-        except requests.RequestException:
+            r = requests.get(f"https://api.telegram.org/bot{token}/getUpdates",
+                             params={"timeout": wait, "offset": offset}, timeout=wait + 10)
+            updates = r.json().get("result", []) if r.ok else None
+        except (requests.RequestException, ValueError):
+            updates = None
+        if updates is None:                         # 斷線或 token 失效：等一下再試
             time.sleep(5)
             continue
-        for u in r.get("result", []):
+        for u in updates:
             offset = u["update_id"] + 1
             msg = u.get("message") or {}
             text = (msg.get("text") or "").strip()
             chat = str(msg.get("chat", {}).get("id", ""))
-            if not chat or not text:
+            if token != TG_TOKEN or not chat or not text:
                 continue
             if not tg_chat_id:
-                # 只接受「/bind 驗證碼」，驗證碼只印在本機終端機，避免陌生人搶先綁定
-                if text == f"/bind {BIND_CODE}":
+                # 要有驗證碼才能綁定（只顯示在本機網頁和終端機），避免陌生人搶先
+                if text in (f"/bind {BIND_CODE}", f"/start {BIND_CODE}"):
                     tg_chat_id = chat
                     CHAT_ID_FILE.write_text(chat)
                     tg_send("已綁定這個聊天室，之後的 ScootGuard 警報都會傳到這裡。")
+                elif text.startswith(("/bind", "/start ")):
+                    wrong += 1
+                    if wrong % 5 == 0:              # 猜錯 5 次就換一組，不讓人一直試
+                        BIND_CODE = f"{secrets.randbelow(1_000_000):06d}"
                 continue
             if chat != tg_chat_id:
                 continue
@@ -506,10 +585,9 @@ def main() -> None:
     threading.Thread(target=watch_llm, daemon=True).start()
     setup_cse()
     web_server.start(sys.modules[__name__])
-    if TG_TOKEN:
-        if not tg_chat_id:
-            print(f"[Telegram] 請用手機傳「/bind {BIND_CODE}」給你的機器人完成綁定")
-        threading.Thread(target=tg_poll_loop, daemon=True).start()
+    if TG_TOKEN and not tg_chat_id:
+        print(f"[Telegram] 請用手機傳「/bind {BIND_CODE}」給你的機器人完成綁定（網頁「系統」頁也有連結）")
+    threading.Thread(target=tg_poll_loop, daemon=True).start()
     while True:
         time.sleep(3600)
 
