@@ -255,7 +255,9 @@ def add_sighting(t: float, lat: float, lon: float, acc: float | None) -> bool:
     with _mlock:
         rows = load_sightings()
         real = [r for r in rows if len(r) < 5]
-        if real and t - real[-1][0] < SIGHT_SAME_S and meters((real[-1][1], real[-1][2]), (lat, lon)) < SIGHT_SAME_M:
+        # 同一個地方：距離在 30 公尺內，或在兩次定位的誤差範圍內（手機放著不動，GPS 也會飄幾十公尺，不能當成車子在移動）
+        same = max(SIGHT_SAME_M, acc or 0, (real[-1][3] or 0) if real else 0)
+        if real and t - real[-1][0] < SIGHT_SAME_S and meters((real[-1][1], real[-1][2]), (lat, lon)) < same:
             return False
         rows.append([round(t), round(lat, 6), round(lon, 6), round(acc) if acc is not None else None])
         rows.sort(key=lambda r: r[0])

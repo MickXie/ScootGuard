@@ -21,9 +21,14 @@ function lastTrip(all: Sight[] | undefined): Sight[] {
 export function CarMap({ st, log, big }: { st: State | null; log: Log | null; big?: boolean }) {
   const box = useRef<HTMLDivElement>(null), map = useRef<L.Map | null>(null), layer = useRef<L.LayerGroup | null>(null), shown = useRef("");
   const [noTiles, setNoTiles] = useState(false);
-  const p = st?.place ?? null, s = st?.status, track = log?.track && log.track.length > 1 ? log.track : null;
-  const trip = lastTrip(log?.sightings), seen = trip.length ? trip : null;
-  const key = JSON.stringify([p && [p.lat, p.lon], p?.live, track?.length, track?.[0][0], trip.length, trip[trip.length - 1]?.[0]]);
+  // 路線只畫 24 小時內的：舊的路線（例如幾天前的示範資料）和現在的位置放在一起，地圖會縮得很遠、看起來像位置錯了
+  const fresh = (t?: number) => t != null && Date.now() / 1000 - t < 86400;
+  const p = st?.place ?? null, s = st?.status;
+  const track = log?.track && log.track.length > 1 && (fresh(log.track[log.track.length - 1][0]) || !p) ? log.track : null;
+  const trip = lastTrip(log?.sightings), seen = trip.length && (fresh(trip[trip.length - 1][0]) || !p) ? trip : null;
+  // 都在 100 公尺內就是停在同一個地方（手機 GPS 會飄），只畫點、不連成路線
+  const moved = !!seen && seen.some(([, la, lo]) => L.latLng(la, lo).distanceTo([seen[0][1], seen[0][2]]) > 100);
+  const key = JSON.stringify([p && [p.lat, p.lon], p?.live, track?.length, track?.[0][0], seen?.length, seen?.[seen.length - 1]?.[0]]);
 
   useEffect(() => {
     const m = L.map(box.current!, { zoomControl: false, scrollWheelZoom: false, fadeAnimation: false }).setView(TAIWAN, 7);
@@ -48,7 +53,7 @@ export function CarMap({ st, log, big }: { st: State | null; log: Log | null; bi
     }
     if (seen) {
       const pts = seen.map(([, la, lo]) => [la, lo] as L.LatLngTuple);
-      if (pts.length > 1) L.polyline(pts, { className: "cm-seen-line" }).addTo(g);
+      if (moved) L.polyline(pts, { className: "cm-seen-line" }).addTo(g);
       seen.forEach(([at, la, lo, acc]) => L.circleMarker([la, lo], { radius: 5, className: "cm-seen" }).bindTooltip(`${day(at)} ${clock(at)} 有手機看到車子${acc != null ? `（誤差約 ${acc} 公尺）` : ""}`).addTo(g));
     }
     if (p) L.marker([p.lat, p.lon], { icon: L.divIcon({ className: `cm-car${p.live ? " live" : ""}`, iconSize: [22, 22] }), title: "車子", keyboard: false }).addTo(g);
@@ -66,7 +71,7 @@ export function CarMap({ st, log, big }: { st: State | null; log: Log | null; bi
       {p && <div className="cm-bar"><span><i className="car" />{p.src === "phone" ? `附近手機的位置（${ago(secs)}，誤差約 ${p.acc ?? 0} 公尺）` : p.live && st?.online ? "即時位置" : `最後位置（${ago(secs)}）`}</span><span className="num">{p.lat.toFixed(5)}, {p.lon.toFixed(5)}</span>
         <a className="btn small" href={st?.map ?? `https://maps.google.com/?q=${p.lat},${p.lon}`} target="_blank" rel="noreferrer"><Icon name="pin" />用 Google 地圖開啟</a></div>}
       {p?.src === "phone" && <p className="cm-trk">車上 GPS 還沒定位，先用旁邊那支手機（聽得到車子的藍牙，約 30 公尺內）自己的 GPS 位置代替。</p>}
-      {seen && <p className="cm-trk seen"><i />{seen.length > 1 ? `${day(seen[0][0])} ${clock(seen[0][0])} 到 ${clock(seen[seen.length - 1][0])}，有 ${seen.length} 次手機看到車子，虛線是串起來的路線。` : `最後一次有手機看到車子：${day(seen[0][0])} ${clock(seen[0][0])}。`}位置是那支手機回報的。{seen.some((x) => x[4]) ? "（示範資料）" : ""}</p>}
+      {seen && <p className="cm-trk seen"><i />{seen.length > 1 && moved ? `${day(seen[0][0])} ${clock(seen[0][0])} 到 ${clock(seen[seen.length - 1][0])}，有 ${seen.length} 次手機看到車子，虛線是串起來的路線。` : seen.length > 1 ? `${day(seen[0][0])} ${clock(seen[0][0])} 到 ${clock(seen[seen.length - 1][0])}，有 ${seen.length} 次手機看到車子，都在同一個地方附近（沒有移動）。` : `最後一次有手機看到車子：${day(seen[0][0])} ${clock(seen[0][0])}。`}位置是那支手機回報的。{seen.some((x) => x[4]) ? "（示範資料）" : ""}</p>}
       {track && <p className="cm-trk"><i />{clock(track[0][0])} 到 {clock(track[track.length - 1][0])} 移動了 {far(meters(track))}。{s?.tracking ? "正在記錄，沒網路時先存在車上。" : "已停止記錄。"}</p>}
     </div>
   );

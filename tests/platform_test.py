@@ -129,6 +129,7 @@ check("目擊：同一個地方 10 分鐘內只記一筆", not r.add_sighting(t0
 check("目擊：移動超過 30 公尺就記", r.add_sighting(t0 + 90, 25.151, 121.77, 10))
 check("目擊：同一個地方過了 10 分鐘再記", r.add_sighting(t0 + 800, 25.151, 121.77, 10))
 check("目擊：照時間排序", [x[0] for x in r.load_sightings()] == [t0, t0 + 90, t0 + 800])
+check("目擊：手機不動、GPS 飄 50 公尺（誤差 56 公尺）不算移動", not r.add_sighting(t0 + 820, 25.15145, 121.77, 56))
 
 print(f"失敗 {fails} 項" if fails else "全部通過")
 sys.exit(bool(fails))

@@ -164,3 +164,23 @@ export function FindNear({ st }: { st: State | null }) {
     </div>
   );
 }
+
+/* ---------- 手機 Chrome 開儀表板時：提示裝 App（只要掃一次 QR code） ---------- */
+// 掃電腦上的 QR code → Chrome 開儀表板並自動登入 → 這裡按「下載」安裝 → 按「打開 App」把網址和登入碼交給 App。
+const HIDE = "sg-install-hide";
+export function InstallBanner({ st }: { st: State | null }) {
+  const [hide, setHide] = useState(() => { try { return localStorage.getItem(HIDE) === "1"; } catch { return false; } });
+  const code = st?.phone?.code;
+  if (hide || window.ScootGuardApp || !/Android/i.test(navigator.userAgent) || location.protocol !== "https:" || !st?.phone?.apk || !code) return null;
+  const open = `scootguard://open?url=${encodeURIComponent(location.origin)}&code=${code}`;
+  return (
+    <div className="install" role="region" aria-label="安裝 App">
+      <p><b>裝 ScootGuard App</b>鎖螢幕也收得到警報，經過車子時會在背景幫忙轉送。</p>
+      <ol>
+        <li><a className="btn small" href="/scootguard.apk">1. 下載安裝</a><small>Chrome 問「允許安裝不明應用程式」選允許</small></li>
+        <li><a className="btn small" href={open}>2. 裝好後按這裡打開</a><small>App 會問「改用這個平台網址？」按「改用」</small></li>
+      </ol>
+      <button className="btn ghost small" onClick={() => { try { localStorage.setItem(HIDE, "1"); } catch { /* 私密模式 */ } setHide(true); }}>不用了</button>
+    </div>
+  );
+}

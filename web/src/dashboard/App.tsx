@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon, Mark, type IconName } from "../shared/Icon";
 import { api, type Log, type State } from "./api";
-import { Tooltip } from "./parts";
+import { Tooltip, InstallBanner } from "./parts";
 import { LivePage } from "./live";
 import { Toasts } from "./Toasts";
 import { AlertsPage, AskPage, Overview, SystemPage, WeekPage, liveView, type Msg } from "./pages";
@@ -70,7 +70,7 @@ export function App() {
           <div className="tl"><h1>{PAGES[page][0]}</h1><p className="sub">{PAGES[page][1]}</p></div>
           <a className={`livechip${st?.online ? " on" : ""}${v.cls === "alarm" ? " alarm" : ""}`} href="#/live"><i /><span>{v.sign}</span></a>
         </div></header>
-        <main className="content"><section key={page} className="page enter" data-page={page}>
+        <main className="content"><InstallBanner st={st} /><section key={page} className="page enter" data-page={page}>
           {page === "overview" && <Overview st={st} log={log} reload={reload} />}
           {page === "live" && <LivePage st={st} log={log} reload={reload} />}
           {page === "alerts" && <AlertsPage log={log} reload={reload} />}
