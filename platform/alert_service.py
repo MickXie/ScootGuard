@@ -160,7 +160,7 @@ def recent_events(n: int = 30) -> list[dict]:
 ALERT_SYSTEM = (
     "你是 ScootGuard 機車防盜系統的警報助理。根據一筆感測事件，用繁體中文寫一則給車主的手機通知，"
     "兩句以內、不超過 60 字：第一句說發生什麼事和嚴重程度，第二句建議車主下一步。"
-    "type=vibration 是車被搖晃，type=tipover 是車倒了，type=moved 是車子離開停車位置超過 100 公尺，type=test 是車主自己按的測試警報，請說明這是測試；level 2 是第一次警報、3 是再犯、4 是持續騷擾。"
+    "type=vibration 是車被搖晃，type=tipover 是車倒了，type=moved 是車子離開停車位置超過 100 公尺，type=test 是車主自己按的測試警報，只要說這是測試、通知功能正常，不要提到風險、危險或入侵；level 2 是第一次警報、3 是再犯、4 是持續騷擾。"
     "tilt_deg 為 -1 代表沒有傾斜資料。gps_fix=false 代表沒有即時定位。"
     "不要寫出經緯度或網址（系統會自動附上地圖連結），不要加表情符號，不要編造事件裡沒有的資訊。"
     "另外依搖晃強度、次數、時段、類型判斷風險；rule_risk 是程式的初步判斷，可以調整。"
@@ -636,6 +636,8 @@ def handle_event(ev: dict) -> None:
     written = write_alert(ev, risk, why)
     if written and (m := re.match(r"\s*風險[：:]\s*([低中高])\s*", written)):
         risk, written = m[1], written[m.end():].strip()
+    if written and ev.get("type") == "test" and "風險" in written:
+        written = None                               # AI 沒照做就用範本
     text = written or template_alert(ev)
     link = map_link(ev)
     if ev.get("type") == "test":                     # 測試不是真的事件，不談風險

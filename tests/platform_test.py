@@ -70,6 +70,8 @@ alarm(boom(a.requests.ConnectionError())); a.llm_ok = False; hit = []; a.request
 a.handle_event({"id": "known", "type": "vibration", "level": 2, "received_at": "2026-12-21 15:00:00"})
 check("已知 AI 不能用：不再等它，直接送範本", len(sent) == 1 and not hit)
 text, _, rec = alarm(lambda *_, **__: Res(200, {"choices": [{"message": {"content": "風險：低\n這是測試。"}}]}), type="test")
+bad, _, _ = alarm(lambda *_, **__: Res(200, {"choices": [{"message": {"content": "風險：低\n這是測試，無實際風險。"}}]}), type="test")
+check("測試警報：AI 內文提到風險就換範本", "風險" not in bad and "測試" in bad)
 check("測試警報：標「測試」，不寫風險", text == "【測試】這是測試。" and rec["risk"] is None)
 a.deepseek_key, a.llm, cli, a.CLAUDE_CLI = "", None, a.CLAUDE_CLI, "/nope"
 e = {"id": "none", "type": "vibration", "level": 2, "received_at": "2026-12-21 15:00:00"}; sent.clear(); a.handle_event(e)
