@@ -95,7 +95,9 @@
   /* 動態 */
   --ease: cubic-bezier(.2, .7, .1, 1);
   --ease-out: cubic-bezier(.16, 1, .3, 1);
-  color-scheme: only light;   /* 手機開深色主題時，不讓瀏覽器自動把網頁調暗 */
+  /* 宣告「有深色版本」：Android Chrome 的「為網站套用深色主題」只會強制調暗沒有宣告的網頁。
+     實際畫面仍是淺色，輸入框等元件的顏色都自己指定，不跟系統深色走。 */
+  color-scheme: light dark;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
