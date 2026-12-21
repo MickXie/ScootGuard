@@ -19,7 +19,7 @@ HERE = Path(__file__).parent
 DIST = HERE.parent / "web" / "dist"
 PORT = 8088
 OFFLINE_AFTER = 12          # 節點每 2 秒回報，12 秒沒消息就當作離線
-COMMANDS = {"find", "arm", "disarm", "test", "pair", "unpair", "auto_on", "auto_off"} | {f"{k}_{i}" for k in ("sens", "vol", "style") for i in range(3)}
+COMMANDS = {"find", "song", "arm", "disarm", "test", "pair", "unpair", "auto_on", "auto_off"} | {f"{k}_{i}" for k in ("sens", "vol", "style") for i in range(3)}
 INTERNAL = {"night_0", "night_1"}      # 只有後端自己能下，網頁不能
 ALERTS, REVIEWS, UPTIME = HERE / "alerts.json", HERE / "reviews.json", HERE / "uptime.json"
 TUNED = HERE / "tuned.json"
@@ -153,7 +153,7 @@ def poll_loop() -> None:
 
 
 def is_online() -> bool:
-    return node["cse"] and node["status"] is not None and time.time() - node["seen"] < OFFLINE_AFTER
+    return node["cse"] and node["status"] is not None and time.time() - node["seen"] < (OFFLINE_AFTER if time.time() > node.get("busy", 0) else 25)   # 播歌時車子約 18 秒不回報
 
 
 def state() -> dict:
@@ -186,6 +186,8 @@ def send_command(cmd: str) -> tuple[int, dict]:
         return 409, {"error": "車子現在沒有連線，指令送不到"}
     cid = str(time.time_ns() // 1_000_000)
     r = svc.m2m("POST", f"/cse-in/{svc.NODE}/commands", 4, {"m2m:cin": {"con": f"{cmd} {cid}"}})
+    if cmd == "song":
+        node["busy"] = time.time() + 25
     return (200, {"id": cid}) if r.ok else (502, {"error": f"平台沒有收下指令（{r.status_code}）"})
 
 

@@ -433,7 +433,7 @@ def ask_llm(system: str, prompt: str) -> str | None:
     return text or None
 
 
-AI_WAIT_S = 8     # 警報最多等 AI 這麼久，超過就先送固定範本，不讓車主乾等
+AI_WAIT_S = 4     # 警報最多等 AI 這麼久，超過就先送固定範本，不讓車主乾等
 
 
 def write_alert(ev: dict, risk: str, why: list[str]) -> str | None:
@@ -495,8 +495,9 @@ def tg_send(text: str) -> bool:
     return False
 
 
-TG_KEYS = {"keyboard": [["上鎖", "解鎖"], ["找車", "現在狀況", "車在哪裡"]], "resize_keyboard": True, "is_persistent": True}
-TG_COMMANDS = {"上鎖": ("arm", "已上鎖，5 秒後開始看守。"), "解鎖": ("disarm", "已解鎖。"), "找車": ("find", "車子已經出聲：「我在這裡！」"),
+TG_KEYS = {"keyboard": [["上鎖", "解鎖"], ["找車", "現在狀況", "車在哪裡"], ["聖誕歌"]], "resize_keyboard": True, "is_persistent": True}
+TG_COMMANDS = {"聖誕歌": ("song", "車子開始播聖誕歌了。"), "/song": ("song", "車子開始播聖誕歌了。"),
+               "上鎖": ("arm", "已上鎖，5 秒後開始看守。"), "解鎖": ("disarm", "已解鎖。"), "找車": ("find", "車子已經出聲：「我在這裡！」"),
                "/lock": ("arm", "已上鎖，5 秒後開始看守。"), "/unlock": ("disarm", "已解鎖。"), "/find": ("find", "車子已經出聲：「我在這裡！」")}
 STALE_S = 60     # 電腦沒開時傳的控制訊息，之後才收到就不執行，免得車子在你不知道時解鎖
 
@@ -579,6 +580,8 @@ def tg_poll_loop() -> None:
             text = (msg.get("text") or "").strip()
             chat = str(msg.get("chat", {}).get("id", ""))
             if token != TG_TOKEN or not chat or not text:
+                continue
+            if msg["chat"].get("type") != "private":     # 只接受私人聊天：群組裡的別人不能解鎖
                 continue
             if not tg_chat_id:
                 # 要有驗證碼才能綁定（只顯示在本機網頁和終端機），避免陌生人搶先

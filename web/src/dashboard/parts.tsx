@@ -35,6 +35,7 @@ export function Kpi({ label, val, unit, sub, warn }: { label: string; val: numbe
 /* ---------- 對車子下指令：送出後，等車子回報同一個編號才算完成 ---------- */
 const WORD: Partial<Record<Command, [IconName, string, string]>> = {
   find: ["sound", "讓車子出聲", "車子出聲了：「我在這裡！我在這裡！」"],
+  song: ["spark", "播聖誕歌", "車子開始播聖誕歌了（約 18 秒）"],
   arm: ["lock", "上鎖", "已上鎖，防盜啟動"],
   disarm: ["unlock", "解鎖", "已解鎖，現在碰車不會發出警報"],
   test: ["bell", "測試警報", "測試警報播完了，AI 正在寫通知"],

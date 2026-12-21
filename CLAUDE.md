@@ -14,6 +14,7 @@
 - `ScootGuard_Node/phone_key.h`：手機當鑰匙（BLE）。`voice_clips.h` 是產生出來的，改 `voice_src/lines.tsv` 後執行 `platform/.venv/bin/python voice_src/build_voice.py`。換成別的聲音或錄音用 `--from <資料夾>`。
 - `ScootGuard_Node/voice_styles.h` 也是產生的（AI 寫的台詞）：改 `voice_src/styles.tsv` 後跑 `neural_tts.py` 和 `build_styles.py`。AI 寫的句子要有人看過才能用。
 - 警報不能依賴 AI：改 `alert_service.py` 後跑 `platform/.venv/bin/python tests/platform_test.py`。
+- `ScootGuard_Node/song.h`：音樂盒。改了就跑 `c++ -std=c++17 tests/song_test.cpp -o /tmp/s && /tmp/s`。repo 是公開的，不要放有版權的歌或錄音。
 - 權杖檔 `platform/.cse_token*`、`ScootGuard_Node/cse_token.h` 不能 commit。
 - I2C 只有 `motionTask` 會讀 MPU6050；其他地方用 `nowX/nowY/nowZ`，不要直接讀。
 - 節點的狀態欄位改了，要一起改 `platform/web_server.py` 和 `web/src/dashboard/api.ts`。

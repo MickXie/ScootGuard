@@ -14,6 +14,7 @@
 #include "secrets.h"
 #include "voice_clips.h"
 #include "voice_styles.h"
+#include "song.h"
 #include "logic.h"
 #include "phone_key.h"
 #if __has_include("cse_token.h")
@@ -115,6 +116,24 @@ template <typename T> void playClip(const T *clip, size_t n) {
   speaking = false;
 }
 #define PLAY(name) playClip(name, sizeof(name) / sizeof(name[0]))
+
+void playSong() {                  // 音樂盒演奏 16 秒，最後說聖誕快樂
+  static int16_t buf[256];
+  static MusicBox box(VOICE_RATE);
+  box = MusicBox(VOICE_RATE);
+  speaking = true;
+  const float g = VOLUMES[night ? min(vol, 1) : vol];
+  memset(buf, 0, sizeof(buf));
+  i2s.write((uint8_t *)buf, sizeof(buf));
+  digitalWrite(PIN_AMP_SD, HIGH);
+  digitalWrite(PIN_LED, HIGH);
+  while (!box.done()) {
+    for (int16_t &s : buf) s = box.done() ? 0 : (int16_t)(box.next() * g);
+    i2s.write((uint8_t *)buf, sizeof(buf));
+  }
+  PLAY(VOICE_XMAS);                // 這裡會關掉擴大機並解除 speaking
+  digitalWrite(PIN_LED, LOW);
+}
 
 void playWarning(int step) {       // step 1～3：越來越強烈
   if (style == 1) { if (step <= 1) PLAY(VOICE_AI1); else if (step == 2) PLAY(VOICE_AI2); else PLAY(VOICE_AI3); }
@@ -486,6 +505,7 @@ void pollCommands() {
   else if (act.startsWith("sens_")) { sens = constrain(act.substring(5).toInt(), 0, 2); prefs.putInt("sens", sens); }
   else if (act.startsWith("vol_")) { vol = constrain(act.substring(4).toInt(), 0, 2); prefs.putInt("vol", vol); PLAY(VOICE_FIND); }
   else if (act.startsWith("style_")) { style = constrain(act.substring(6).toInt(), 0, 2); prefs.putInt("style", style); sendStatus(); playWarning(1); }
+  else if (act == "song") { sendStatus(); playSong(); }  // Jingle Bells，約 18 秒
   else if (act == "test") triggerAlarm("test", 0, 0);
   sendStatus();
 }

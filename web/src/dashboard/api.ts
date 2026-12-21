@@ -17,7 +17,7 @@ export type Ev = {
   map: string | null; alert: { text: string; by: "llm" | "template"; ai?: string | null; notified: boolean; risk?: "低" | "中" | "高"; why?: string[] } | null; review: Review;
 };
 export type Log = { events: Ev[]; uptime: Record<string, number[]>; track?: [number, number, number][] | null };
-export type Command = "find" | "arm" | "disarm" | "test" | "pair" | "unpair" | "auto_on" | "auto_off" | `sens_${0 | 1 | 2}` | `vol_${0 | 1 | 2}` | `style_${0 | 1 | 2}`;
+export type Command = "find" | "song" | "arm" | "disarm" | "test" | "pair" | "unpair" | "auto_on" | "auto_off" | `sens_${0 | 1 | 2}` | `vol_${0 | 1 | 2}` | `style_${0 | 1 | 2}`;
 
 export const api = <T,>(p: string): Promise<T> => fetch(p, { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); });
 export const post = <T,>(p: string, body: unknown): Promise<T> =>
