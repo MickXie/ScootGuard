@@ -8,6 +8,8 @@
 
 ## 系統架構
 
+完整的連線方式和每一段怎麼實現，見 [ARCHITECTURE.md](ARCHITECTURE.md)。
+
 ```
 ESP32-S3 節點 ──Wi-Fi/HTTP──▶ oneM2M IN-CSE（ACME CSE）──訂閱通知──▶ 警報服務 AE ──▶ LLM 寫警報 ──▶ Telegram
  震動 / 三軸 / 喇叭              AE · container · contentInstance          Python
@@ -94,7 +96,7 @@ GPS 欄位：`gps_fix` 是否定位、`sats` 定位用衛星數、`sats_view` �
 
 ```bash
 cd platform
-python3 -m venv .venv && .venv/bin/pip install acmecse anthropic requests pyserial
+python3 -m venv .venv && .venv/bin/pip install acmecse anthropic requests pyserial cryptography
 cp secrets.env.example secrets.env   # 選填：Anthropic API key、Telegram token
 ./start.sh
 ```
