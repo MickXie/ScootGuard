@@ -13,6 +13,10 @@ CMD=${1:-t}
 
 PORT=$(print -l /dev/cu.usbmodem*(N) | head -1)
 if [ -z "$PORT" ]; then
+  if [ -n "$(print -l /dev/cu.usbserial*(N) /dev/cu.wchusbserial*(N))" ]; then
+    echo "△ 板子接在 UART 接口：可以燒錄，但這裡收不到訊息。請改插板子的另一個 USB 接口（USB／OTG），或從網頁操作"
+    exit 1
+  fi
   echo "✗ 找不到板子：USB 線有接好嗎？（要用能傳資料的線）"
   exit 1
 fi
