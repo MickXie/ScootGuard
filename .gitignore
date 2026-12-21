@@ -35,3 +35,9 @@ platform/.phone_sessions.json
 platform/.relay_marks.json
 platform/.cloudflared.log
 ScootGuard_Node/build/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+platform/.login_code
+platform/.cloudflared.pid

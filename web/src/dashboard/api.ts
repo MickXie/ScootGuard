@@ -7,11 +7,13 @@ export type NodeStatus = {
 };
 export type Secret = "deepseek" | "anthropic" | "telegram";
 export type State = {
-  platform: boolean; online: boolean; age_s: number | null; status: NodeStatus | null; map: string | null; place?: { lat: number; lon: number; at: number; live: boolean } | null;
+  platform: boolean; online: boolean; link?: "wifi" | "relay" | "phone" | null; age_s: number | null; status: NodeStatus | null; map: string | null; place?: { lat: number; lon: number; at: number; live: boolean } | null;
   trace: [number, number, number][];           // [幾秒前（負數）, 0.5 秒內的最大搖晃幅度（g）, 傾斜角]
   llm: string | null; llm_ok: boolean; llm_note?: string; telegram: boolean;
   keys?: Record<Secret, boolean>; tg_bind?: { cmd: string; url: string | null } | null;
-  phone?: { code: string };
+  phone?: { code: string; apk?: boolean };
+  phone_near?: boolean;
+  sighting?: { ago_s: number; armed: boolean; wifi: boolean; net_off: boolean; alarm: boolean; queued: number; mins: number | null; lat?: number; lon?: number; acc?: number | null } | null;
   relay?: { url: string | null; ago_s: number | null; count: number }; fw?: { sha256: string; size: number; built: number } | null;
 };
 export type Review = "pending" | "confirmed" | "false_alarm";
@@ -52,7 +54,8 @@ export const lockWhy = (s: NodeStatus) => {
 export const powerText = (s: NodeStatus) => !s.power ? "—" : s.power === "pc" ? "接電腦（不限）"
   : `行動電源，已用 ${(s.power_min ?? 0) < 60 ? `${s.power_min ?? 0} 分鐘` : `${Math.floor((s.power_min ?? 0) / 60)} 小時 ${(s.power_min ?? 0) % 60} 分`}`;
 /** 這筆狀態怎麼送來的 */
-export const linkText = (s: NodeStatus) => s.via === "relay" ? "手機轉送" : s.rssi != null ? `Wi-Fi ${s.rssi} dBm` : "Wi-Fi";
+export const linkText = (s: NodeStatus, link?: State["link"]) =>
+  link === "phone" ? "附近手機聽得到（藍牙廣播）" : s.via === "relay" ? "手機藍牙轉送" : s.rssi != null ? `Wi-Fi ${s.rssi} dBm` : "Wi-Fi";
 
 /** 最近 2 分鐘內的警報：總覽和即時頁用它決定要不要變紅 */
 export const recentAlarm = (log: Log | null) => {

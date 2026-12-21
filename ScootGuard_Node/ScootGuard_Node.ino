@@ -548,6 +548,23 @@ void setNetOff(bool off) {
 
 // ---------- 手機轉送 ----------
 // 每秒更新一次 UP：有暫存的事件就給最舊那筆，沒有就給精簡狀態；手機寫回來的 DOWN 帶著「收到第幾筆」和指令
+// 被動轉送：每 10 秒（或狀態變了）把加密的小狀態放進藍牙廣播。
+// 裝了 App 的手機在背景聽到，就把它和手機的位置送到平台；平台再決定要不要叫手機連過來。
+// 明文 4 bytes：旗標（1 上鎖、2 Wi-Fi 連得到平台、4 假裝沒網路、8 十分鐘內有警報）、待送事件數、距離上次警報幾分鐘（255＝沒有）、保留
+uint32_t beaconCtr = 0;
+void beaconTick() {
+  static uint32_t last = 0;
+  static uint8_t prev[4] = {0xFF, 0xFF, 0xFF, 0xFF};
+  uint32_t mins = lastAlarmMs ? (millis() - lastAlarmMs) / 60000 : 255;
+  uint8_t plain[4] = {(uint8_t)((armed ? 1 : 0) | (online() ? 2 : 0) | (netOff ? 4 : 0) | (mins < 10 ? 8 : 0)),
+                      (uint8_t)qn, (uint8_t)min<uint32_t>(mins, 255), 0};
+  if (millis() - last < 10000 && memcmp(plain, prev, 4) == 0) return;
+  if (millis() - last < 1000) return;                     // 狀態一直變時，最快 1 秒換一次
+  last = millis(); memcpy(prev, plain, 4);
+  uint8_t b[RelayCrypto::BEACON_LEN];
+  if (relayBox.beacon(bootId, ++beaconCtr, plain, b)) phone.setBeacon(b, sizeof(b));
+}
+
 void relayTick() {
   static uint8_t pkt[512];
   static char plain[480];
@@ -717,6 +734,7 @@ void loop() {
   uint32_t now = millis();
   pollGps();
   relayTick();
+  beaconTick();
   checkOtaHealth();
   bool pc = HWCDC::isPlugged();                 // 供電來源：換了就重新算時間
   if (pc != onPc) { onPc = pc; usbPowerSince = now; }

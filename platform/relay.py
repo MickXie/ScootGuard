@@ -24,18 +24,38 @@ from pathlib import Path
 
 import requests
 
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 HERE = Path(__file__).parent
 DIST = HERE.parent / "web" / "dist"          # 轉送網頁由 npm run build 產生（web/relay.html）
 FW = HERE / "ota" / "fw.bin"
+APK = HERE.parent / "android" / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"   # cd android && ./gradlew assembleDebug
 URL_FILE = HERE / ".relay_url"          # start.sh 把 Cloudflare 通道的網址寫在這裡
 RELAY_PORT, OTA_PORT = 8091, 8092
 
 # ── 手機開儀表板：登入碼 ───────────────────────────────────────
-# 登入碼每次啟動平台重新產生，只印在電腦終端機和電腦上的儀表板。
+# 登入碼存在 .login_code（不 commit），平台重開也不變，手機不用重掃。
+# 只印在電腦終端機和電腦上的儀表板。要換新的：刪掉 .login_code 再重開平台。
 # 登入後給手機一個 30 天的 cookie；cookie 只存雜湊在 .phone_sessions.json。
-LOGIN_CODE = f"{secrets.randbelow(10**8):08d}"
+CODE_FILE = HERE / ".login_code"
+
+
+def _login_code() -> str:
+    try:
+        c = CODE_FILE.read_text().strip()
+        if re.fullmatch(r"\d{8}", c):
+            return c
+    except OSError:
+        pass
+    c = f"{secrets.randbelow(10**8):08d}"
+    CODE_FILE.write_text(c)
+    CODE_FILE.chmod(0o600)
+    return c
+
+
+LOGIN_CODE = _login_code()
 SESSIONS = HERE / ".phone_sessions.json"
 SESSION_DAYS, MAX_FAILS, LOCK_S = 30, 5, 600
 login_fails: dict = {}                  # 來源 IP → {"n": 錯幾次, "until": 鎖到幾點}；"*" 是全部加總
@@ -159,11 +179,21 @@ def pending_command() -> str | None:
     return con
 
 
+def phone_near() -> bool:
+    """2 分鐘內有裝 App 的手機聽到車子：車子沒 Wi-Fi 也能靠那支手機把指令帶過去。"""
+    return bool(sighting) and time.time() - sighting["t"] < 120
+
+
 def handle(pkt: bytes) -> bytes | None:
     """收到手機轉來的封包；回傳要寫回車子的封包，驗證失敗回傳 None。"""
+    return handle_more(pkt)[0]
+
+
+def handle_more(pkt: bytes) -> tuple[bytes | None, bool]:
+    """同 handle，另外回傳「還要不要繼續轉」：還有事件、或指令車子還沒做，App 就不要斷開。"""
     plain = open_packet(key, pkt)
     if plain is None:
-        return None
+        return None, False
     msg = json.loads(plain)
     boot, n, kind = int(msg["b"]), int(msg["n"]), msg["k"]
     reply = {"b": boot}
@@ -184,9 +214,77 @@ def handle(pkt: bytes) -> bytes | None:
             st = {**msg["s"], "via": "relay"}
             svc.m2m("POST", f"/cse-in/{svc.NODE}/status", 4, {"m2m:cin": {"con": json.dumps(st, ensure_ascii=False)}}, origin="CScootGuardNode01")
     stats["last"], stats["count"] = now, stats["count"] + 1
+    more = kind == "e"                  # 送來的是事件：佇列可能還有
     if cmd := pending_command():
         reply["c"] = cmd
-    return seal(key, json.dumps(reply, separators=(",", ":")).encode())
+        if kind == "s" and str(msg["s"].get("last_cmd", "")) != cmd.split(" ")[1]:
+            more = True                 # 指令剛帶過去，等車子回報做完
+    return seal(key, json.dumps(reply, separators=(",", ":")).encode()), more
+
+
+# ── 被動轉送（像 AirTag）────────────────────────────────────────
+# 車子把 21 bytes 的加密小封包放在藍牙廣播；App 在背景聽到，連同手機位置送來 /api/beacon。
+# 格式見 ScootGuard_Node/relay_crypto.h 的 beacon()。
+BEACON_LEN = 21
+sighting: dict = {}                     # 最後一次有手機看到車子：時間、手機位置、車子回報的旗標
+beacon_stats = {"count": 0}
+
+
+def open_beacon(k: bytes, data: bytes) -> tuple[int, int, bytes] | None:
+    """驗證並解開廣播封包，回傳（開機編號, 計數, 4 bytes 明文）；不對就回傳 None。"""
+    if len(data) != BEACON_LEN or data[0] != 2:
+        return None
+    nonce = b"SGB\0" + data[1:9]
+    try:
+        d = Cipher(algorithms.AES(k), modes.GCM(nonce, data[13:21], min_tag_length=8)).decryptor()
+        d.authenticate_additional_data(b"SGB")
+        plain = d.update(data[9:13]) + d.finalize()
+    except (InvalidTag, ValueError):
+        return None
+    return int.from_bytes(data[1:5], "little"), int.from_bytes(data[5:9], "little"), plain
+
+
+def seal_beacon(k: bytes, boot: int, ctr: int, plain: bytes) -> bytes:
+    """產生和車子一樣的廣播封包（測試用）。"""
+    head = bytes([2]) + boot.to_bytes(4, "little") + ctr.to_bytes(4, "little")
+    e = Cipher(algorithms.AES(k), modes.GCM(b"SGB\0" + head[1:])).encryptor()
+    e.authenticate_additional_data(b"SGB")
+    ct = e.update(plain) + e.finalize()
+    return head + ct + e.tag[:8]
+
+
+def _num(v, lo: float, hi: float) -> float | None:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if lo <= x <= hi else None
+
+
+def handle_beacon(body: dict) -> dict | None:
+    """收到 App 轉來的廣播。回傳 {"connect": 要不要連過去}；驗證失敗回傳 None。"""
+    got = open_beacon(key, base64.b64decode(str(body.get("p", "")), validate=True))
+    if got is None:
+        return None
+    boot, ctr, plain = got
+    flags, queued, mins = plain[0], plain[1], plain[2]
+    with _mlock:
+        newest = _marks().get("max_boot", 0)
+    if boot < newest:                       # 舊開機的廣播（被錄下來重放）：不記錄、不叫人連
+        return {"connect": False}
+    if fresh(boot, "b", ctr):               # 同一則廣播會被聽到很多次，只記第一次
+        beacon_stats["count"] += 1
+        lat, lon = _num(body.get("lat"), -90, 90), _num(body.get("lon"), -180, 180)
+        sighting.update(t=time.time(), armed=bool(flags & 1), wifi=bool(flags & 2), net_off=bool(flags & 4),
+                        alarm=bool(flags & 8), queued=queued, mins=None if mins == 255 else mins)
+        if lat is not None and lon is not None:   # 這支手機沒給位置時，保留上一次的位置
+            sighting.update(lat=lat, lon=lon, acc=_num(body.get("acc"), 0, 100000), loc_t=time.time())
+    # 車子自己連得到平台就不用麻煩手機；連不到時，有事件要送或有指令還沒到才叫手機連過去
+    if flags & 2:
+        return {"connect": False}
+    cmd = pending_command()
+    done = str((web.node["status"] or {}).get("last_cmd", ""))
+    return {"connect": bool(queued) or bool(cmd and cmd.split(" ")[1] != done)}
 
 
 def relay_url() -> str | None:
@@ -257,6 +355,10 @@ class RelayWeb(BaseHTTPRequestHandler):
             return self.file("relay.html")
         if path == "/login":
             return self.file("login.html")
+        if path == "/scootguard.apk" and APK.is_file():
+            # App 安裝檔不用登入就能下載：裡面沒有密碼或網址（網址是掃 QR code 才給的）
+            return self.reply(200, APK.read_bytes(), "application/vnd.android.package-archive",
+                              {"Content-Disposition": 'attachment; filename="ScootGuard.apk"'})
         if path.startswith("/assets/"):
             return self.file(path.lstrip("/"))
         if not ok:
@@ -285,21 +387,31 @@ class RelayWeb(BaseHTTPRequestHandler):
                 code, out, tok = 400, {"error": "請求內容不正確"}, None
             extra = {"Set-Cookie": f"sg_s={tok}; Max-Age={SESSION_DAYS * 86400}; Path=/; HttpOnly; Secure; SameSite=Strict"} if tok else None
             return self.reply(code, json.dumps(out, ensure_ascii=False).encode(), "application/json; charset=utf-8", extra)
-        if self.path.startswith("/api/") and self.path != "/api/relay":
+        if self.path.startswith("/api/") and self.path not in ("/api/relay", "/api/beacon"):
             if not self.authed() or not self.same_site():
                 return self.reply(401, json.dumps({"error": "請先登入"}).encode(), "application/json; charset=utf-8")
             return self.to_dashboard("POST", body)
+        if self.path == "/api/beacon" and n < 1000:
+            try:
+                out = handle_beacon(json.loads(body))
+            except Exception as e:          # App 送來的東西不可信，任何錯誤都只回 400
+                print(f"[被動轉送] 拒絕：{type(e).__name__}")
+                out = None
+            if out is None:
+                return self.reply(400, json.dumps({"error": "廣播驗證失敗"}).encode(), "application/json; charset=utf-8")
+            return self.reply(200, json.dumps(out).encode(), "application/json")
         if self.path != "/api/relay" or n > 4000:
             return self.reply(400, b"{}", "application/json")
         try:
             pkt = base64.b64decode(json.loads(body)["p"])
-            out = handle(pkt)
+            out, more = handle_more(pkt)
         except Exception as e:          # 手機送來的東西不可信，任何錯誤都只回 400
             print(f"[轉送] 拒絕：{type(e).__name__}")
             out = None
         if out is None:
             return self.reply(400, json.dumps({"error": "封包驗證失敗"}).encode(), "application/json; charset=utf-8")
-        self.reply(200, json.dumps({"p": base64.b64encode(out).decode()}).encode(), "application/json")
+        # more 只是給 App 的提示（要不要保持連線），不是秘密，也改不了車子會做什麼
+        self.reply(200, json.dumps({"p": base64.b64encode(out).decode(), "more": more}).encode(), "application/json")
 
     def log_message(self, *args):
         pass

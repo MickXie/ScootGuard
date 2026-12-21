@@ -64,7 +64,7 @@ export function LivePage({ st, log, reload }: { st: State | null; log: Log | nul
   const live = on ? st!.trace : [];
   const m: [string, string][] = [
     ["傾斜", on && s!.tilt_deg >= 0 ? `${s!.tilt_deg}°` : "—"],
-    ["連線", on ? linkText(s!) : "—"],
+    ["連線", on && s ? linkText(s, st?.link) : "—"],
     ["供電", on ? powerText(s!) : "—"],
     ["等待補傳", on ? `${s!.queued} 筆` : "—"],
   ];

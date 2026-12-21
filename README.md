@@ -23,12 +23,13 @@ ESP32-S3 節點 ──Wi-Fi/HTTP──▶ oneM2M IN-CSE（ACME CSE）──訂�
 |---|---|---|---|
 | 8080 | 區網 | 節點 | oneM2M CSE，要權杖 |
 | 8088 | 127.0.0.1 | 這台電腦 | 儀表板，不對外 |
-| 8091 | 127.0.0.1，經 Cloudflare 臨時通道對外 | 手機 | `/relay` 轉送網頁（不用登入）；`/app` 儀表板（要登入碼） |
+| 8091 | 127.0.0.1，經 Cloudflare 臨時通道對外 | 手機 | `/relay` 轉送網頁、`/api/beacon` 被動轉送、`/scootguard.apk` App（不用登入）；`/app` 儀表板（要登入碼） |
 | 8092 | 區網 | 節點 | 遠端更新下載韌體，要權杖 |
 
-- **Cloudflare 臨時通道**：`start.sh` 自動開（要先 `brew install cloudflared`），網址每次啟動都會換，顯示在終端機和儀表板「系統」頁。
-- **手機開儀表板**：打開「通道網址/app」，輸入登入碼（8 位數字，每次啟動平台重新產生，只顯示在電腦上）。登入後 30 天內不用再輸入。輸錯 5 次鎖 10 分鐘。Cookie 是 HttpOnly、Secure、SameSite=Strict，POST 還會檢查 Origin。
+- **Cloudflare 臨時通道**：`start.sh` 自動開（要先 `brew install cloudflared`），平台重開時沿用同一個網址（電腦重開機才會換），顯示在終端機和儀表板「系統」頁。
+- **手機開儀表板**：打開「通道網址/app」，輸入登入碼（8 位數字，存在 `platform/.login_code`，只顯示在電腦上）。登入後 30 天內不用再輸入。輸錯 5 次鎖 10 分鐘。Cookie 是 HttpOnly、Secure、SameSite=Strict，POST 還會檢查 Origin。
 - **手機轉送**：車子沒網路時，別人的 Android Chrome 打開「通道網址/relay」，用藍牙讀車子的加密封包（AES-128-GCM，金鑰由權杖導出），送到平台，再把指令帶回車子。幫忙的人看不到內容，也改不了。平台記住每次開機的最大封包編號，重放舊封包無效；車子只執行編號比上次大的指令。iPhone 的瀏覽器不支援 Web Bluetooth。
+- **被動轉送 App**（`android/`）：像 AirTag。車子在藍牙廣播放 21 bytes 的加密狀態，裝了 App 的 Android 手機在背景聽到，就把它和手機位置送到平台；車子沒網路而且有事件或指令時，App 自動連上去轉送。App 打開就是儀表板。安裝：儀表板「系統」頁掃「1. 安裝 App」。細節見 [ARCHITECTURE.md](ARCHITECTURE.md) 3.5b。
 - **遠端更新**：`./flash.sh --ota` 編譯後請車子用 Wi-Fi 下載（`ota:<sha256>:<大小>` 指令），邊下載邊驗 SHA-256。新版開機 120 秒內沒連上平台，會自動退回舊版。韌體檔含 Wi-Fi 密碼和權杖，只放在 8092 且要權杖，不能公開。
 
 ## 資料夾
