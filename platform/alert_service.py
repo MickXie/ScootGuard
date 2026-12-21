@@ -31,9 +31,10 @@ NODE = "ScootGuard-Node-01"
 LISTEN_PORT = 9090
 NOTIFY_URL = f"http://127.0.0.1:{LISTEN_PORT}/notify"
 EVENT_LOG = HERE / "events.jsonl"
+CSE_TOKEN = (HERE / ".cse_token").read_text().strip() if (HERE / ".cse_token").exists() else ""   # start.sh 會產生
 CHAT_ID_FILE = HERE / ".telegram_chat_id"
 MODEL = "claude-opus-5-5"
-DEEPSEEK_URL = "https://api.deepseek.com"
+DEEPSEEK_URL = os.environ.get("DEEPSEEK_URL", "https://api.deepseek.com")   # 可以改成連不到的位址，測試 AI 故障
 DEEPSEEK_MODEL = "deepseek-flash"
 
 
@@ -69,6 +70,7 @@ def m2m(method: str, path: str, ty: int | None = None, body: dict | None = None,
         "X-M2M-RI": f"alert{time.time_ns()}",
         "X-M2M-RVI": "3",
         "Accept": "application/json",
+        "Authorization": f"Bearer {CSE_TOKEN}",
     }
     if ty:
         headers["Content-Type"] = f"application/json;ty={ty}"
@@ -77,15 +79,7 @@ def m2m(method: str, path: str, ty: int | None = None, body: dict | None = None,
 
 def setup_cse() -> None:
     # 節點可能還沒上線，先幫它把 AE 和 container 建好（已存在會回 409，沒關係）
-    r = requests.post(
-        CSE + "/cse-in",
-        headers={
-            "X-M2M-Origin": "CScootGuardNode01", "X-M2M-RI": "setup-ae", "X-M2M-RVI": "3",
-            "Accept": "application/json", "Content-Type": "application/json;ty=2",
-        },
-        json={"m2m:ae": {"rn": NODE, "api": "Nscootguard", "rr": True, "srv": ["3"]}},
-        timeout=5,
-    )
+    r = m2m("POST", "/cse-in", 2, {"m2m:ae": {"rn": NODE, "api": "Nscootguard", "rr": True, "srv": ["3"]}}, origin="CScootGuardNode01")
     print(f"[oneM2M] 節點 AE：{r.status_code}")
     # 用節點自己的身分建 container：ACME 只讓建立者寫入，用 CAdmin 建的話節點會被 403 擋下
     # mni = 最多保留幾筆，status 每 2 秒一筆，不限制的話資料庫會一直長大
@@ -96,15 +90,7 @@ def setup_cse() -> None:
         if r.status_code == 409 and limit:
             m2m("PUT", f"/cse-in/{NODE}/{cnt}", None, {"m2m:cnt": limit}, origin="CScootGuardNode01")
     protect_location()
-    r = requests.post(
-        CSE + "/cse-in",
-        headers={
-            "X-M2M-Origin": "CAlertService", "X-M2M-RI": "setup-alert", "X-M2M-RVI": "3",
-            "Accept": "application/json", "Content-Type": "application/json;ty=2",
-        },
-        json={"m2m:ae": {"rn": "Alert-Service", "api": "Nalert", "rr": True, "srv": ["3"]}},
-        timeout=5,
-    )
+    r = m2m("POST", "/cse-in", 2, {"m2m:ae": {"rn": "Alert-Service", "api": "Nalert", "rr": True, "srv": ["3"]}}, origin="CAlertService")
     print(f"[oneM2M] Alert-Service AE：{r.status_code}（201 = 新建，403 = 已註冊）")
     m2m("DELETE", f"/cse-in/{NODE}/events/alert-sub")
     sub = {"m2m:sub": {"rn": "alert-sub", "nu": [NOTIFY_URL], "enc": {"net": [3]}, "nct": 1}}
@@ -115,7 +101,8 @@ def setup_cse() -> None:
 def protect_location() -> None:
     """位置只給車主的節點和管理者：用 oneM2M 存取控制政策（ACP）鎖住有座標的 container。
 
-    限制：ACME 用 X-M2M-Origin 認身分，沒有驗證，同一個 Wi-Fi 的人可以冒充。正式使用要加上憑證或 TLS。
+    沒有權杖的人會先被擋下（401）；有權杖但身分不對的，由這裡擋下（403）。
+    限制：HTTP 沒有加密，同一個 Wi-Fi 上能側錄封包的人仍可能拿到權杖。正式使用要加上 TLS。
     """
     who = {"acr": [{"acor": ["CAdmin", "CScootGuardNode01"], "acop": 63}]}
     m2m("POST", "/cse-in", 1, {"m2m:acp": {"rn": "acpOwner", "pv": who, "pvs": who}})
@@ -446,12 +433,45 @@ def ask_llm(system: str, prompt: str) -> str | None:
     return text or None
 
 
+AI_WAIT_S = 8     # 警報最多等 AI 這麼久，超過就先送固定範本，不讓車主乾等
+
+
+def write_alert(ev: dict, risk: str, why: list[str]) -> str | None:
+    """在時限內請 AI 寫通知；逾時、出錯、沒設定都回傳 None，由固定範本接手。"""
+    if not ai_name() or not llm_ok:                  # 已經知道不能用就不浪費時間等
+        return None
+    box: list[str | None] = [None]
+
+    def work() -> None:
+        try:
+            box[0] = ask_llm(ALERT_SYSTEM, json.dumps({**no_coords(ev), "rule_risk": risk, "rule_reasons": why}, ensure_ascii=False))
+        except Exception as e:                       # AI 出任何錯都不能讓警報消失
+            print(f"[LLM] 沒預期的錯誤（{type(e).__name__}），改用範本")
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(AI_WAIT_S)
+    if t.is_alive():
+        print(f"[LLM] {AI_WAIT_S} 秒內沒有回應，改用範本")
+        return None
+    return box[0]
+
+
 def template_alert(ev: dict) -> str:
-    if ev.get("type") == "test":
-        return "ScootGuard 測試警報：這是車主自己按的測試，通知功能正常，不需要處理。"
-    what = {"tipover": "被推倒", "moved": "離開了停車位置"}.get(ev.get("type"), "被持續搖晃")
-    lvl = {2: "請留意", 3: "再次發生，請盡快查看", 4: "持續騷擾中，建議立刻前往或通知警衛"}.get(ev.get("level", 2), "請留意")
-    return f"ScootGuard 警報：你的機車{what}（第 {ev.get('seq', '?')} 筆事件），{lvl}。"
+    """固定範本：不需要網路上的 AI，只用事件裡的資料。"""
+    kind, level = ev.get("type"), ev.get("level", 2)
+    if kind == "test":
+        return "這是你自己按的測試警報，通知功能正常，不需要處理。"
+    if kind == "moved":
+        return "車子已經離開停車位置超過 100 公尺，可能被移走。請馬上查看位置，必要時報警。"
+    if kind == "tipover":
+        what = f"車子傾倒了（傾斜約 {ev['tilt_deg']} 度）" if ev.get("tilt_deg", -1) > 0 else "車子傾倒了"
+    elif ev.get("bursts", 0) >= 3:
+        what = "車子在 30 秒內被搖晃 3 次"
+    else:
+        what = f"車子被連續搖晃約 {ev.get('duration_s', 3):g} 秒"
+    todo = {2: "請留意，方便的話去看一下。", 3: "這是 2 分鐘內再次發生，請盡快查看。"}.get(level, "對方持續在動你的車，請立刻前往或請附近的人幫忙查看。")
+    return f"{what}。{todo}"
 
 
 # ---------------- Telegram ----------------
@@ -460,12 +480,59 @@ def tg_send(text: str) -> bool:
     print(f"[通知] {text}")
     if not (TG_TOKEN and tg_chat_id):
         return False
+    for wait in (0, 2, 5):                           # 網路不穩時再試兩次
+        time.sleep(wait)
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
+                              json={"chat_id": tg_chat_id, "text": text, "reply_markup": TG_KEYS}, timeout=10)
+            if r.ok:
+                return True
+            print(f"[Telegram] 傳送失敗：{r.status_code}")
+            if r.status_code < 500 and r.status_code != 429:
+                return False
+        except requests.RequestException as e:
+            print(f"[Telegram] 傳送失敗：{type(e).__name__}")  # 例外訊息含 token，不印出來
+    return False
+
+
+TG_KEYS = {"keyboard": [["上鎖", "解鎖"], ["找車", "現在狀況", "車在哪裡"]], "resize_keyboard": True, "is_persistent": True}
+TG_COMMANDS = {"上鎖": ("arm", "已上鎖，5 秒後開始看守。"), "解鎖": ("disarm", "已解鎖。"), "找車": ("find", "車子已經出聲：「我在這裡！」"),
+               "/lock": ("arm", "已上鎖，5 秒後開始看守。"), "/unlock": ("disarm", "已解鎖。"), "/find": ("find", "車子已經出聲：「我在這裡！」")}
+STALE_S = 60     # 電腦沒開時傳的控制訊息，之後才收到就不執行，免得車子在你不知道時解鎖
+
+
+def status_text() -> str:
+    """現在狀況：直接由程式回答，不用等 AI。"""
+    if not web_server.is_online():
+        return "車子現在沒有連線。"
+    st = web_server.node["status"]
+    phone = {"near": "手機在附近", "away": "手機不在附近", "pairing": "等待手機配對", "none": "還沒配對手機"}.get(st.get("phone"), "")
+    last = next((e for e in reversed(recent_events(200)) if e.get("type") != "test" and e.get("level", 0) >= 2), None)
+    what = {"vibration": "被搖晃", "tipover": "傾倒", "moved": "離開停車位置"}.get((last or {}).get("type"), "")
+    return "\n".join(filter(None, [f"{'已上鎖' if st['armed'] else '未上鎖'}，車子連線中。", f"{phone}。" if phone else "",
+                                   f"最近一次警報：{last['received_at'][5:16]}，{what}。" if last else "還沒有警報紀錄。"]))
+
+
+def tg_control(text: str, sent_at: float) -> str | None:
+    """按鈕和指令：完全相同才算，一般聊天不會誤觸。不是指令就回傳 None。"""
+    if text in ("現在狀況", "/status"):
+        return status_text()
+    if text not in TG_COMMANDS:
+        return None
+    if time.time() - sent_at > STALE_S:
+        return f"「{text}」是 {int((time.time() - sent_at) // 60)} 分鐘前傳的，已經過期，沒有執行。需要的話請再按一次。"
+    cmd, done = TG_COMMANDS[text]
     try:
-        return requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
-                             json={"chat_id": tg_chat_id, "text": text}, timeout=10).ok
-    except requests.RequestException as e:
-        print(f"[Telegram] 傳送失敗：{type(e).__name__}")  # 例外訊息含 token，不印出來
-        return False
+        code, out = web_server.send_command(cmd)
+    except requests.RequestException:
+        return "平台沒有回應，指令沒有送出。"
+    if code != 200:
+        return out["error"] + "。"
+    for _ in range(50):                              # 等車子回報做完了，不是送出就算成功
+        if (web_server.node["status"] or {}).get("last_cmd") == out["id"]:
+            return done
+        time.sleep(0.3)
+    return "指令已送出，但 15 秒內沒有收到車子的回報，請再確認一次。"
 
 
 def answer(text: str) -> dict:
@@ -526,7 +593,7 @@ def tg_poll_loop() -> None:
                 continue
             if chat != tg_chat_id:
                 continue
-            tg_send(answer(text)["text"])
+            tg_send(tg_control(text, msg.get("date", 0)) or answer(text)["text"])
 
 
 # ---------------- 通知接收 ----------------
@@ -566,12 +633,14 @@ def handle_event(ev: dict) -> None:
         return
     n, why = rule_risk(ev)
     risk, name = RISKS[n], ai_name()
-    written = ask_llm(ALERT_SYSTEM, json.dumps({**no_coords(ev), "rule_risk": risk, "rule_reasons": why}, ensure_ascii=False))
+    written = write_alert(ev, risk, why)
     if written and (m := re.match(r"\s*風險[：:]\s*([低中高])\s*", written)):
         risk, written = m[1], written[m.end():].strip()
     text = written or template_alert(ev)
     link = map_link(ev)
-    sent = tg_send(f"【風險{risk}】" + text + (f"\n位置：{link}" if link else ""))
+    if ev.get("type") == "test":                     # 測試不是真的事件，不談風險
+        risk, why = None, []
+    sent = tg_send((f"【風險{risk}】" if risk else "【測試】") + text + (f"\n位置：{link}" if link else ""))
     web_server.record_alert(ev, text, "llm" if written else "template", sent, risk, why, name)
 
 

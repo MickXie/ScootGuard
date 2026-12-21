@@ -3,7 +3,7 @@
 安裝：python3 -m venv /tmp/tts && /tmp/tts/bin/pip install sherpa-onnx numpy
 模型（下載後解壓縮）：https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models
   kokoro-int8-multi-lang-v1_1.tar.bz2（147 MB，Apache 2.0）或 vits-melo-tts-zh_en.tar.bz2（167 MB，MIT）
-用法：/tmp/tts/bin/python voice_src/neural_tts.py <模型資料夾> <輸出資料夾> [聲音編號] [速度，小於 1 較慢]
+用法：/tmp/tts/bin/python voice_src/neural_tts.py <模型資料夾> <輸出資料夾> [聲音編號] [速度，小於 1 較慢] [台詞檔，預設 lines.tsv]
 接著：platform/.venv/bin/python voice_src/build_voice.py --from <輸出資料夾>
 """
 import sys
@@ -40,7 +40,8 @@ def main() -> None:
     speed = float(sys.argv[4]) if len(sys.argv) > 4 else 0.85
     out.mkdir(parents=True, exist_ok=True)
     tts = load(model)
-    for line in (HERE / "lines.tsv").read_text(encoding="utf-8").splitlines():
+    src = HERE / (sys.argv[5] if len(sys.argv) > 5 else "lines.tsv")
+    for line in src.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
         name, text = line.split("\t")

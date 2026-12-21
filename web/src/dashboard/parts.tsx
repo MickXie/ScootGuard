@@ -88,7 +88,7 @@ export function LockCard({ st, onDone }: { st: State | null; onDone?: () => void
     setBusy(false); onDone?.();
   };
   const phone = !s?.phone ? "—" : { none: "還沒配對", pairing: "等待手機配對⋯", near: `已連線${s.phone_rssi != null ? `（${s.phone_rssi} dBm）` : ""}`, away: "不在附近" }[s.phone];
-  const Seg = ({ k, cur, names }: { k: "sens" | "vol"; cur?: number; names: string[] }) => (
+  const Seg = ({ k, cur, names }: { k: "sens" | "vol" | "style"; cur?: number; names: string[] }) => (
     <div className="seg3" role="group">{names.map((n, i) => <button key={n} disabled={off} aria-pressed={cur === i} onClick={() => cur !== i && go(`${k}_${i}` as Command)}>{n}</button>)}</div>);
   return (
     <Card icon="lock" title="上鎖方式" right={busy ? <Pill>等車子回報⋯</Pill> : undefined}>
@@ -99,25 +99,11 @@ export function LockCard({ st, onDone }: { st: State | null; onDone?: () => void
         <div><dt>離開自動上鎖，靠近自動解鎖<small>手機走遠超過 10 秒才上鎖</small></dt><dd><button className="sw" role="switch" aria-checked={!!s?.auto} aria-label="自動上鎖" disabled={off} onClick={() => go(s?.auto ? "auto_off" : "auto_on")}><i /></button></dd></div>
         <div><dt>搖晃靈敏度<small>現在的門檻 {s?.thr ?? "—"} g</small></dt><dd><Seg k="sens" cur={s?.sens} names={["低", "中", "高"]} /></dd></div>
         <div><dt>喇叭音量<small>換音量會試播一次</small></dt><dd><Seg k="vol" cur={s?.vol} names={["小", "中", "大"]} /></dd></div>
+        <div><dt>警告語音<small>標準之外的台詞由 AI 撰寫，換了會試播</small></dt><dd><Seg k="style" cur={s?.style} names={["標準", "AI 正經", "AI 搞笑"]} /></dd></div>
       </dl>
       {s?.phone === "pairing" && <p className="note">60 秒內打開手機的「設定 → 藍牙」，點「ScootGuard」並同意配對。</p>}
       {err && <p className="msg err" role="status">{err}</p>}
     </Card>
-  );
-}
-
-/* ---------- 位置：有定位給地圖連結，沒有就說沒有 ---------- */
-export function Location({ st }: { st: State | null }) {
-  const s = st?.status;
-  if (!s) return <div className="empty"><Icon name="eye" />還沒收到車子的位置資料。</div>;
-  if (!st!.map) return (
-    <div className="nofix"><b>還沒有定位</b>
-      <p>{s.sats_view > 0 ? `看得到 ${s.sats_view} 顆衛星，還算不出位置。` : "目前收不到衛星訊號。"}GPS 要在戶外才容易定位，室內找車請按「讓車子出聲」。</p></div>
-  );
-  return (
-    <div className="fix"><small>{!st!.online ? "離線前最後的位置" : s.gps_fix ? "即時位置" : `最後定位位置（${s.fix_age_s ?? "?"} 秒前）`}</small>
-      <b className="num">{s.lat!.toFixed(5)}, {s.lon!.toFixed(5)}</b>
-      <a className="btn small" href={st!.map!} target="_blank" rel="noreferrer"><Icon name="pin" />用 Google 地圖開啟</a></div>
   );
 }
 

@@ -285,7 +285,7 @@ td.when { font-weight: 600; } td.when .ic { color: var(--alert); margin-right: 6
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .kpi { padding: 14px; } .kpi .lb { flex-direction: column; align-items: flex-start; gap: 4px; } .kpi .val { font-size: 1.7rem; }
   .card { padding: 18px; }
-  .live-body { flex-direction: column; align-items: flex-start; gap: 16px; }
+  .live-body { flex-direction: column; align-items: center; text-align: center; gap: 16px; } .live-body .say { margin-inline: auto; text-wrap: balance; }
   .metrics, .today-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .today-stats b { font-size: 1.35rem; }
   .provs { grid-template-columns: 1fr; }
@@ -365,7 +365,7 @@ h1, h2, h3, h4 { letter-spacing: 0; }
 .lv-mon { background: var(--night-1); border-color: var(--night-4); color: var(--tint-2); position: relative; }
 .lv-mon .card-hd h3 { color: #fff; } .lv-mon .card-hd h3 .ic { background: color-mix(in srgb, var(--glow) 14%, transparent); color: var(--glow); }
 .lv-mon .lv-dim { color: var(--tint-10); }
-.lv-sub { margin-top: 22px; }
+.lv-sub { margin-top: 12px; }
 .lv-heat-wrap { position: relative; padding-left: 40px; }
 .lv-heat { width: 100%; height: 220px; border-radius: var(--r-md); background: var(--night); image-rendering: auto; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06); }
 .lv-yax { position: absolute; left: 0; top: 0; bottom: 0; width: 34px; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end;
@@ -422,9 +422,6 @@ h1, h2, h3, h4 { letter-spacing: 0; }
 /* ---------- ScootGuard 新增 ---------- */
 .cmd-msg { min-height: 1.7em; margin-top: 10px; }
 .actrow .btn[disabled] { cursor: not-allowed; }
-.nofix { padding: 18px; border-radius: var(--r-md); background: repeating-linear-gradient(135deg, var(--sunken) 0 10px, var(--bg) 10px 20px); }
-.nofix p { font-size: .9rem; color: var(--ink-2); margin-top: 4px; }
-.fix { display: grid; gap: 8px; justify-items: start; } .fix small { color: var(--muted); } .fix b { font-size: 1.35rem; font-weight: 600; }
 .mini-alerts li .dot.t { background: var(--idle); }
 .lv-plot { position: relative; }
 .lv-mi .vb { fill: var(--glow); } .lv-mi .vb.zero { opacity: .32; }
@@ -514,3 +511,16 @@ h1, h2, h3, h4 { letter-spacing: 0; }
 @media (max-width: 860px) { .toasts { top: 76px; right: 16px; } }
 @media (prefers-reduced-motion: no-preference) { .toast { animation: toast-in .35s var(--ease) both; } @keyframes toast-in { from { opacity: 0; transform: translateX(24px); } } }
 @media print { .toasts { display: none; } }
+
+/* 小地圖 */
+.cm-box { position: relative; isolation: isolate; overflow: hidden; border-radius: var(--r-md); border: 1px solid var(--line); }
+.cm-map { height: 220px; background: var(--sunken); font: inherit; } .cm.big .cm-map { height: 420px; }
+.cm-none { position: absolute; inset: 0; z-index: 900; display: grid; align-content: center; justify-items: center; text-align: center; gap: 4px; padding: 20px; background: color-mix(in srgb, var(--bg) 82%, transparent); }
+.cm-none p { max-width: 34ch; font-size: .92rem; color: var(--ink-2); } .cm-off { position: absolute; left: 8px; top: 8px; z-index: 950; padding: 4px 10px; border-radius: 8px; background: var(--ink); color: #fff; font-size: .8rem; }
+.cm-line { fill: none; stroke: var(--brand); stroke-width: 5; stroke-opacity: .9; stroke-linecap: round; stroke-linejoin: round; }
+.cm-start { border-radius: 50%; background: var(--surface); border: 4px solid var(--brand); } .cm-car { border-radius: 50%; background: var(--idle); border: 3px solid #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, .4); }
+.cm-car.live { background: var(--alert); box-shadow: 0 0 0 7px color-mix(in srgb, var(--alert) 26%, transparent), 0 2px 8px rgba(0, 0, 0, .4); }
+.cm-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 12px; font-size: .92rem; } .cm-bar .btn { margin-left: auto; } .cm-bar i.car { display: inline-block; width: 11px; height: 11px; margin-right: 6px; border-radius: 50%; background: var(--alert); }
+.cm-trk { margin-top: 8px; font-size: .92rem; color: var(--ink-2); } .cm-trk i { display: inline-block; width: 18px; height: 5px; margin: 0 6px 2px 0; border-radius: 3px; background: var(--brand); }
+.leaflet-container a { color: var(--brand); } .leaflet-bar a { width: 36px !important; height: 36px !important; line-height: 34px !important; color: var(--ink) !important; }
+@media (max-width: 860px) { .cm.big .cm-map { height: 300px; } }

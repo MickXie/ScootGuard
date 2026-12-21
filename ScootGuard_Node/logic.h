@@ -93,3 +93,22 @@ struct MoveGuard {
     return told = true;
   }
 };
+
+// ---------- 移動軌跡：車被移走後記下路線 ----------
+// 存滿時隔一點刪一點，保留整條路線的形狀，而不是只剩最後一段。
+struct TrackLog {
+  static const int MAX = 60;
+  static const uint32_t EVERY_MS = 5000;
+  static constexpr double STEP_M = 10;
+  struct P { uint32_t t; double lat, lon; } p[MAX], last;
+  bool on = false;
+  int n = 0;
+  void start(uint32_t now, double la, double lo) { on = true; last = p[0] = {now, la, lo}; n = 1; }
+  void stop() { on = false; }                        // 還沒送出的點留著，連上後照樣補傳
+  bool add(uint32_t now, bool good, double la, double lo) {
+    if (!on || !good || now - last.t < EVERY_MS || distanceM(last.lat, last.lon, la, lo) < STEP_M) return false;
+    if (n == MAX) { for (int i = 1; i * 2 < MAX; i++) p[i] = p[i * 2]; n = MAX / 2; }
+    last = p[n++] = {now, la, lo};
+    return true;
+  }
+};

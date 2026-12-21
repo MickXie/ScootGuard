@@ -56,5 +56,15 @@ int main() {
   mv(5, 25.152, 121.77); mv(5, 25.15, 121.77); check("短暫跳點 5 秒：不警報", !hit);
   mv(60, 25.152, 121.77, 4); check("衛星不足 5 顆：不採用", !hit);
   mv(60, 25.152, 121.77); check("移走 220 公尺：警報一次", hit == 1);
+
+  TrackLog k; now = 1000000; int added = 0;
+  auto ride = [&](int secs, double step, bool good = true) { static double la = 25.15; added = 0; for (int i = 0; i < secs; i++) { now += 1000; la += step; added += k.add(now, good, la, 121.77); } };
+  ride(60, 0.0001); check("軌跡：還沒被移走時不記", !added && !k.n);
+  k.start(now, 25.15, 121.77); ride(60, 0.0001); check("軌跡：移動中約每 5 秒一點", added >= 11 && added <= 12 && k.n == added + 1);
+  ride(60, 0); check("軌跡：停著不動不記", !added);
+  ride(30, 0.0001, false); check("軌跡：沒定位不記", !added);
+  ride(1200, 0.0001); bool inOrder = true; for (int i = 1; i < k.n; i++) inOrder &= k.p[i].t > k.p[i - 1].t;
+  check("軌跡：斷線 20 分鐘，不超量、保留起點、順序正確", k.n <= TrackLog::MAX && k.p[0].lat == 25.15 && inOrder && k.p[k.n - 1].t == k.last.t);
+  k.stop(); int left = k.n; ride(60, 0.0001); check("軌跡：解鎖後停止，但保留未送出的點", !added && k.n == left);
   printf(fails ? "失敗 %d 項\n" : "全部通過\n", fails); return fails;
 }

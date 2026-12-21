@@ -2,8 +2,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../shared/Icon";
 import { LEVEL, TYPE, WD, ago, detail, iso, isNight, lockWhy, post, recentAlarm, stamp, when, type Ev, type Log, type Review, type Secret, type State } from "./api";
+import { CarMap } from "./CarMap";
 import { canNotify, notifyOn, setNotify } from "./Toasts";
-import { Card, Commands, Kpi, Location, Num, Pill } from "./parts";
+import { Card, Commands, Kpi, Num, Pill } from "./parts";
 
 /* =================== 總覽 =================== */
 export type View = { sign: string; color: string; cls: string; title: string; say: string };
@@ -65,7 +66,7 @@ export function Overview({ st, log, reload }: { st: State | null; log: Log | nul
             <li key={e.id}><span className={`dot${e.type === "test" ? " t" : ""}`} /><div><b>{stamp(e)}</b><br /><span>{TYPE[e.type] ?? e.type}・{LEVEL[e.level] ?? ""}</span></div>{e.type !== "test" && <span className={`tag ${e.review}`}>{REV[e.review]}</span>}</li>
           ))}</ul> : <div className="calm"><Icon name="check" />還沒有任何警報。</div>}
         </Card>
-        <Card icon="pin" title="位置" right={<a href="#/live">即時監測</a>}><Location st={st} /></Card>
+        <Card icon="pin" title="位置" right={<a href="#/live">即時監測</a>}><CarMap st={st} log={log} /></Card>
       </div>
     </>
   );

@@ -62,6 +62,7 @@ arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,CDCOnBoo
 - 移走：上鎖後 GPS 顯示離開超過 100 公尺並持續 10 秒（至少 5 顆衛星）。還沒在戶外實測。
 - 傾倒：和上鎖時的姿勢相差超過 45 度，持續 2 秒。
 - 邏輯測試：`c++ -std=c++17 tests/logic_test.cpp -o /tmp/t && /tmp/t`
+- AI 寫的警告語音：`voice_src/write_lines.py` 請 AI 寫候選 → 人挑選放進 `styles.tsv` → `neural_tts.py` → `build_styles.py`。
 - 重做語音：改 `voice_src/lines.tsv` 後執行 `platform/.venv/bin/python voice_src/build_voice.py`
 
 節點使用四個 oneM2M container：
@@ -70,8 +71,8 @@ arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,CDCOnBoo
 |---|---|---|
 | `events` | 警報發生時（斷線時暫存，最多 20 筆） | 事件類型、等級、傾斜角度、GPS 位置 |
 | `status` | 每 2 秒（只在連線時，不暫存，平台保留 300 筆） | 上鎖狀態、GPS、傾斜角度、每 0.5 秒的最大搖晃幅度（g）、手機鑰匙狀態、最後執行的指令 |
-| `location` | 每次上鎖時 | 停車位置；用 ACP 限制只有節點和管理者能讀 |
-| `commands` | 網頁寫入，節點讀取 | `動作 編號`：`find` 出聲、`arm` 上鎖、`disarm` 解鎖、`test` 測試警報、`pair`／`unpair` 手機配對、`auto_on`／`auto_off` 自動上鎖、`sens_0`–`2` 靈敏度、`vol_0`–`2` 音量 |
+| `location` | 每次上鎖時；被移走後每 10 秒 | 停車位置、移動軌跡（`type: track`，每點附「幾秒前」）；用 ACP 限制只有節點和管理者能讀 |
+| `commands` | 網頁寫入，節點讀取 | `動作 編號`：`find` 出聲、`arm` 上鎖、`disarm` 解鎖、`test` 測試警報、`pair`／`unpair` 手機配對、`auto_on`／`auto_off` 自動上鎖、`sens_0`–`2` 靈敏度、`vol_0`–`2` 音量、`style_0`–`2` 警告語音 |
 
 GPS 欄位：`gps_fix` 是否定位、`sats` 定位用衛星數、`sats_view` 看得到的衛星數、`lat` / `lon`（從沒定位過是 `null`）、`fix_age_s` 距離最後一次定位幾秒。
 
@@ -86,11 +87,19 @@ cp secrets.env.example secrets.env   # 選填：Anthropic API key、Telegram tok
 
 AI 的順序：DeepSeek key → Anthropic key → 本機 Claude Code → 內建範本。DeepSeek、Claude API、Telegram 的金鑰都在網頁「系統」頁填：會先確認能不能用，再存進 `platform/secrets.env`，馬上生效。Wi-Fi 密碼不在這裡，它要編譯進板子（`ScootGuard_Node/secrets.h`）。
 
-網頁開著時，有新警報會在右上角跳出通知；「系統」頁可以另外打開電腦的系統通知。選了一個就不會自動換到下一個，出錯時用範本。
+網頁開著時，有新警報會在右上角跳出通知；「系統」頁可以另外打開電腦的系統通知。選了一個就不會自動換到下一個，出錯或 8 秒沒回應時用範本。
 
 沒有 API key 時會改用本機 Claude Code（`claude -p`）產生警報，兩者都沒有就用內建模板。Claude Code 登入過期時，終端機和網頁的「系統」頁會提示，執行 `claude` 後輸入 `/login` 即可。
 
 警報有座標時，服務會在 LLM 寫的文字後面自動附上 Google 地圖連結（座標由程式產生，不讓 LLM 自己寫，避免編造位置）。在 Telegram 傳 `/where` 或「車在哪」會讀 `status` 的最新一筆，回覆位置連結。
+
+在 Telegram 也可以按按鈕控制：上鎖、解鎖、找車、現在狀況、車在哪裡。車子回報完成才會說成功；超過 60 秒前的控制訊息不執行。
+
+平台測試（不連網）：`platform/.venv/bin/python tests/platform_test.py`
+
+**身分驗證**：`cse_token.py` 產生節點和平台共用的權杖，沒有權杖的請求一律 401。權杖不會上傳；換電腦後要重新執行 `./flash.sh`。
+
+地圖底圖來自 OpenStreetMap，看地圖時瀏覽器會向它下載那一區的圖片。
 
 ## 網頁
 

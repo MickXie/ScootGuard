@@ -6,6 +6,7 @@ if [ ! -f ../web/dist/app.html ] && command -v npm >/dev/null; then
   echo "第一次執行：建置網頁…"
   (cd ../web && npm install --no-fund --no-audit && npm run build) || echo "網頁建置失敗，平台照常啟動"
 fi
+.venv/bin/python cse_token.py || exit 1
 .venv/bin/acmecse --config acme.ini --headless --http --no-mqtt --no-coap --no-ws --log-level warn &
 CSE_PID=$!
 trap "kill $CSE_PID 2>/dev/null" EXIT

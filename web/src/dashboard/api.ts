@@ -1,12 +1,12 @@
 // 儀表板的資料：型別、API 呼叫、格式化。資料來自 platform/web_server.py
 export type NodeStatus = {
   armed: boolean; gps_fix: boolean; sats: number; sats_view: number; lat: number | null; lon: number | null; fix_age_s?: number;
-  tilt_deg: number; queued: number; thr?: number; sens?: number; vol?: number; auto?: boolean; lock_by?: "manual" | "phone" | "boot";
+  tilt_deg: number; queued: number; thr?: number; sens?: number; vol?: number; style?: number; tracking?: boolean; auto?: boolean; lock_by?: "manual" | "phone" | "boot";
   phone?: "none" | "pairing" | "near" | "away"; phone_rssi?: number | null; rssi?: number; last_cmd?: string; uptime_s: number;
 };
 export type Secret = "deepseek" | "anthropic" | "telegram";
 export type State = {
-  platform: boolean; online: boolean; age_s: number | null; status: NodeStatus | null; map: string | null;
+  platform: boolean; online: boolean; age_s: number | null; status: NodeStatus | null; map: string | null; place?: { lat: number; lon: number; at: number; live: boolean } | null;
   trace: [number, number, number][];           // [幾秒前（負數）, 0.5 秒內的最大搖晃幅度（g）, 傾斜角]
   llm: string | null; llm_ok: boolean; llm_note?: string; telegram: boolean;
   keys?: Record<Secret, boolean>; tg_bind?: { cmd: string; url: string | null } | null;
@@ -16,8 +16,8 @@ export type Ev = {
   id: string; type: string; level: number; duration_s: number; bursts: number; tilt_deg: number; seq: number; received_at: string;
   map: string | null; alert: { text: string; by: "llm" | "template"; ai?: string | null; notified: boolean; risk?: "低" | "中" | "高"; why?: string[] } | null; review: Review;
 };
-export type Log = { events: Ev[]; uptime: Record<string, number[]> };
-export type Command = "find" | "arm" | "disarm" | "test" | "pair" | "unpair" | "auto_on" | "auto_off" | `sens_${0 | 1 | 2}` | `vol_${0 | 1 | 2}`;
+export type Log = { events: Ev[]; uptime: Record<string, number[]>; track?: [number, number, number][] | null };
+export type Command = "find" | "arm" | "disarm" | "test" | "pair" | "unpair" | "auto_on" | "auto_off" | `sens_${0 | 1 | 2}` | `vol_${0 | 1 | 2}` | `style_${0 | 1 | 2}`;
 
 export const api = <T,>(p: string): Promise<T> => fetch(p, { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); });
 export const post = <T,>(p: string, body: unknown): Promise<T> =>

@@ -13,8 +13,14 @@
 #include <math.h>
 #include "secrets.h"
 #include "voice_clips.h"
+#include "voice_styles.h"
 #include "logic.h"
 #include "phone_key.h"
+#if __has_include("cse_token.h")
+#include "cse_token.h"             // flash.sh 自動產生：和平台共用的權杖，沒有它平台會回 401
+#else
+#define CSE_TOKEN ""
+#endif
 
 // ---- 腳位（和接線圖一致）----
 const int PIN_VIB = 11, PIN_SDA = 8, PIN_SCL = 9;
@@ -56,9 +62,11 @@ PhoneKey phone;
 AutoLock autoLock;
 ShakeDetector shake;
 MoveGuard moveGuard;
+TrackLog track;                    // 車被移走後的路線
+uint32_t trackId = 0;
 bool night = false;                // 夜間（平台依時間通知）：音量最多到「中」
 bool armed = false, autoOn = true;
-int sens = 1, vol = 2;
+int sens = 1, vol = 2, style = 0;  // style：警告語音 0 標準、1 AI 正經、2 AI 搞笑
 const char *lockBy = "boot";       // 最後一次上鎖／解鎖是誰做的：manual、phone、boot
 uint32_t armedAt = 0;
 
@@ -78,7 +86,14 @@ String queue[20];
 int qn = 0;
 
 // ---------- 語音 ----------
-void playClip(const int16_t *clip, size_t n) {
+// 標準語音是 16 位元；AI 寫的台詞用 8 位元 μ-law 存，播放時還原
+inline int16_t sampleOf(int16_t v) { return v; }
+inline int16_t sampleOf(uint8_t v) {
+  static int16_t table[256]; static bool ready = false;
+  if (!ready) { for (int i = 0; i < 256; i++) { float y = i / 127.5f - 1; table[i] = (int16_t)(copysignf((powf(256, fabsf(y)) - 1) / 255, y) * 32767); } ready = true; }
+  return table[v];
+}
+template <typename T> void playClip(const T *clip, size_t n) {
   static int16_t buf[256];
   speaking = true;
   const float g = VOLUMES[night ? min(vol, 1) : vol];
@@ -88,7 +103,7 @@ void playClip(const int16_t *clip, size_t n) {
   delay(10);
   size_t k = 0;
   for (size_t i = 0; i < n; i++) {
-    buf[k++] = (int16_t)(clip[i] * g);
+    buf[k++] = (int16_t)(sampleOf(clip[i]) * g);
     if (k == 256) { i2s.write((uint8_t *)buf, sizeof(buf)); k = 0; }
   }
   if (k) i2s.write((uint8_t *)buf, k * sizeof(int16_t));
@@ -100,6 +115,12 @@ void playClip(const int16_t *clip, size_t n) {
   speaking = false;
 }
 #define PLAY(name) playClip(name, sizeof(name) / sizeof(name[0]))
+
+void playWarning(int step) {       // step 1～3：越來越強烈
+  if (style == 1) { if (step <= 1) PLAY(VOICE_AI1); else if (step == 2) PLAY(VOICE_AI2); else PLAY(VOICE_AI3); }
+  else if (style == 2) { if (step <= 1) PLAY(VOICE_FUN1); else if (step == 2) PLAY(VOICE_FUN2); else PLAY(VOICE_FUN3); }
+  else { if (step <= 1) PLAY(VOICE_WARN1); else if (step == 2) PLAY(VOICE_WARN2); else PLAY(VOICE_WARN3); }
+}
 
 // ---------- MPU6050（讀不到就跳過）----------
 bool readAccel(float &ax, float &ay, float &az) {
@@ -233,6 +254,7 @@ int m2mPost(const String &path, int ty, const String &body) {
   http.addHeader("X-M2M-RI", String("req") + millis());
   http.addHeader("X-M2M-RVI", "3");
   http.addHeader("Accept", "application/json");
+  http.addHeader("Authorization", "Bearer " CSE_TOKEN);
   http.addHeader("Content-Type", String("application/json;ty=") + ty);
   int code = http.POST(body);
   http.end();
@@ -256,6 +278,7 @@ int m2mLatest(const char *container, String &con) {
   http.addHeader("X-M2M-RI", String("get") + millis());
   http.addHeader("X-M2M-RVI", "3");
   http.addHeader("Accept", "application/json");
+  http.addHeader("Authorization", "Bearer " CSE_TOKEN);
   int code = http.GET();
   if (code == 200) {
     String b = http.getString();
@@ -320,11 +343,21 @@ void sendStatus() {
   String con = String("{\"armed\":") + (armed ? "true" : "false") + "," + gpsJson() +
                ",\"tilt_deg\":" + (mpuOk ? String(tiltDeg(), 0) : String("-1")) + ",\"queued\":" + qn +
                ",\"rssi\":" + WiFi.RSSI() + ",\"last_cmd\":\"" + lastCmd + "\",\"mot\":[" + mot + "],\"thr\":" + String(SENS_G[sens], 2) +
-               ",\"night\":" + (night ? "true" : "false") + ",\"sens\":" + sens + ",\"vol\":" + vol + ",\"auto\":" + (autoOn ? "true" : "false") + ",\"lock_by\":\"" + lockBy + "\"" +
+               ",\"night\":" + (night ? "true" : "false") + ",\"sens\":" + sens + ",\"vol\":" + vol + ",\"style\":" + style + ",\"tracking\":" + (track.on ? "true" : "false") + ",\"auto\":" + (autoOn ? "true" : "false") + ",\"lock_by\":\"" + lockBy + "\"" +
                ",\"phone\":\"" + (phone.isPairing() ? "pairing" : !phone.paired() ? "none" : phone.present() ? "near" : "away") + "\"" +
                ",\"phone_rssi\":" + (phone.present() ? String(phone.rssi(), 0) : String("null")) +
                ",\"uptime_s\":" + (millis() / 1000) + "}";
   sendCin("status", con);
+}
+
+// 移動軌跡：有連線才送，送成功才清掉；斷線期間的點會留著，連上後一次補傳
+void sendTrack() {
+  if (!track.n || !online()) return;
+  String con = String("{\"type\":\"track\",\"id\":\"") + String(trackId, HEX) + "\",\"pts\":[";
+  uint32_t now = millis();
+  for (int i = 0; i < track.n; i++)
+    con += String(i ? "," : "") + "[" + String(track.p[i].lat, 6) + "," + String(track.p[i].lon, 6) + "," + ((now - track.p[i].t) / 1000) + "]";
+  if (sendCin("location", con + "]}")) track.n = 0;
 }
 
 bool online() { return wifiConfigured && WiFi.status() == WL_CONNECTED && cseReady; }
@@ -351,9 +384,7 @@ void raiseEvent(const char *type, int level, float durS, int bursts) {
   bool canSpeak = !wifiConfigured || online() || !QUIET_WHEN_OFFLINE;
   if (isAlarm && canSpeak) {
     digitalWrite(PIN_LED, HIGH);
-    if (alarmLevel <= 1) PLAY(VOICE_WARN1);
-    else if (alarmLevel == 2) PLAY(VOICE_WARN2);
-    else PLAY(VOICE_WARN3);
+    playWarning(alarmLevel);
     digitalWrite(PIN_LED, LOW);
   } else if (isAlarm) {
     Serial.println("  完全沒有連線：只暫存、不發聲");
@@ -420,6 +451,7 @@ void setLock(bool on, const char *by) {
   bool changed = armed != on;
   lockBy = by;
   if (on) { setBase(); shakeReset = true; shakeResult = SHAKE_NONE; alarmLevel = 0; lastAlarmMs = 0; moveGuard.reset(); }
+  else track.stop();
   armed = on;
   if (changed) prefs.putBool("armed", on);
   Serial.printf("[%s] %s\n", by, on ? "上鎖" : "解鎖");
@@ -453,6 +485,7 @@ void pollCommands() {
   else if (act.startsWith("night_")) night = act.endsWith("1");
   else if (act.startsWith("sens_")) { sens = constrain(act.substring(5).toInt(), 0, 2); prefs.putInt("sens", sens); }
   else if (act.startsWith("vol_")) { vol = constrain(act.substring(4).toInt(), 0, 2); prefs.putInt("vol", vol); PLAY(VOICE_FIND); }
+  else if (act.startsWith("style_")) { style = constrain(act.substring(6).toInt(), 0, 2); prefs.putInt("style", style); sendStatus(); playWarning(1); }
   else if (act == "test") triggerAlarm("test", 0, 0);
   sendStatus();
 }
@@ -504,6 +537,7 @@ void setup() {
   autoOn = prefs.getBool("auto", true);
   sens = constrain(prefs.getInt("sens", 1), 0, 2);
   vol = constrain(prefs.getInt("vol", 2), 0, 2);
+  style = constrain(prefs.getInt("style", 0), 0, 2);
   xTaskCreatePinnedToCore(motionTask, "motion", 4096, nullptr, 3, nullptr, 1);
 
   Serial1.setRxBufferSize(2048);  // 播語音時會卡住幾秒，緩衝區大一點才不會漏掉 NMEA
@@ -551,7 +585,7 @@ void loop() {
       bool ok = cl.connect(cseHost.c_str(), CSE_PORT, 3000);
       Serial.printf("TCP 連線 %s:%d → %s（%lu ms）\n", cseHost.c_str(), CSE_PORT, ok ? "成功" : "失敗", millis() - t0);
       if (ok) {
-        cl.print("GET /cse-in HTTP/1.1\r\nHost: cse\r\nX-M2M-Origin: CAdmin\r\nX-M2M-RI: h1\r\nX-M2M-RVI: 3\r\nAccept: application/json\r\nConnection: close\r\n\r\n");
+        cl.print("GET /cse-in HTTP/1.1\r\nHost: cse\r\nX-M2M-Origin: CAdmin\r\nX-M2M-RI: h1\r\nX-M2M-RVI: 3\r\nAccept: application/json\r\nAuthorization: Bearer " CSE_TOKEN "\r\nConnection: close\r\n\r\n");
         uint32_t t1 = millis();
         while (!cl.available() && millis() - t1 < 6000) delay(10);
         String head = cl.readStringUntil('\n');
@@ -612,6 +646,11 @@ void loop() {
   }
   if (now - lastStatus >= 2000) { lastStatus = now; sendStatus(); pollCommands(); now = millis(); }
 
+  // 被移走後：每 5 秒、移動 10 公尺以上記一個點，每 10 秒上傳一次
+  static uint32_t lastTrack = 0;
+  track.add(now, gps.fix && gps.sats >= 4, gps.lat, gps.lon);
+  if (now - lastTrack >= 10000) { lastTrack = now; sendTrack(); }
+
   now = millis();
   if (!armed || now - armedAt < ARM_GRACE_MS || (int32_t)(now - ignoreUntil) < 0) { shakeResult = SHAKE_NONE; return; }
 
@@ -623,7 +662,12 @@ void loop() {
     else { triggerAlarm("vibration", res == SHAKE_LONG ? 3.0f : secs, res == SHAKE_LONG ? 1 : 3); return; }
   }
 
-  if (moveGuard.update(now, gps.fix, gps.sats, gps.lat, gps.lon)) { triggerAlarm("moved", 0, 0); return; }
+  if (moveGuard.update(now, gps.fix, gps.sats, gps.lat, gps.lon)) {
+    trackId = esp_random();
+    track.start(now, moveGuard.lat, moveGuard.lon);
+    triggerAlarm("moved", 0, 0);
+    return;
+  }
 
   // 傾倒偵測（MPU6050 正常時）
   static uint32_t tiltSince = 0;

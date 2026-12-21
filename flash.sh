@@ -10,6 +10,7 @@ fi
 FQBN="esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,CDCOnBoot=cdc,USBMode=hwcdc,PartitionScheme=app3M_fat9M_16MB"
 UP="$FQBN"
 [[ "$PORT" == *usbmodem* ]] || UP="$FQBN,UploadSpeed=230400"   # 接在 UART 接口時用較穩的速度
+platform/.venv/bin/python platform/cse_token.py || { echo "✗ 產生平台權杖失敗：先照 HANDOFF.md 建好 platform/.venv"; exit 1; }
 echo "→ 編譯中（約 1 分鐘）…"
 arduino-cli compile --fqbn "$FQBN" ScootGuard_Node || exit 1
 echo "→ 燒錄到 $PORT…"

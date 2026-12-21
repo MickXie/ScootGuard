@@ -2,6 +2,11 @@
 ScootGuard_Node/secrets.h
 platform/secrets.env
 platform/.telegram_chat_id
+platform/.cse_token
+platform/.cse_token_hash
+ScootGuard_Node/cse_token.h
+platform/tracks.json
+platform/place.json
 
 # Python 環境與執行期資料
 platform/.venv/

@@ -19,10 +19,12 @@ HERE = Path(__file__).parent
 DIST = HERE.parent / "web" / "dist"
 PORT = 8088
 OFFLINE_AFTER = 12          # 節點每 2 秒回報，12 秒沒消息就當作離線
-COMMANDS = {"find", "arm", "disarm", "test", "pair", "unpair", "auto_on", "auto_off"} | {f"{k}_{i}" for k in ("sens", "vol") for i in range(3)}
+COMMANDS = {"find", "arm", "disarm", "test", "pair", "unpair", "auto_on", "auto_off"} | {f"{k}_{i}" for k in ("sens", "vol", "style") for i in range(3)}
 INTERNAL = {"night_0", "night_1"}      # 只有後端自己能下，網頁不能
 ALERTS, REVIEWS, UPTIME = HERE / "alerts.json", HERE / "reviews.json", HERE / "uptime.json"
 TUNED = HERE / "tuned.json"
+PLACE = HERE / "place.json"            # 最後一次定位的位置，車子重開機或離線後還找得到
+TRACKS = HERE / "tracks.json"          # 移動軌跡：{編號: [[時間, 緯度, 經度], …]}
 
 svc = None                  # alert_service 模組，由 start() 傳入
 lock = threading.Lock()
@@ -50,7 +52,7 @@ def event_id(ev: dict) -> str:
     return ev.get("id") or f"{ev.get('received_at', '')}#{ev.get('seq', '')}"
 
 
-def record_alert(ev: dict, text: str, by: str, notified: bool, risk: str, why: list[str], ai: str | None = None) -> None:
+def record_alert(ev: dict, text: str, by: str, notified: bool, risk: str | None, why: list[str], ai: str | None = None) -> None:
     store(ALERTS, event_id(ev), {"text": text, "by": by, "notified": notified, "risk": risk, "why": why, "ai": ai if by == "llm" else None})
 
 
@@ -85,19 +87,55 @@ def night_loop() -> None:
 
 
 # ---------------- 讀節點狀態 ----------------
+def made_at(cin: dict) -> float:
+    return datetime.strptime(cin["ct"].split(",")[0], "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc).timestamp()
+
+
+def poll_track() -> None:
+    """讀 location container 最新一筆；節點每 10 秒最多送一批，每批的點附有「幾秒前」。"""
+    r = svc.m2m("GET", f"/cse-in/{svc.NODE}/location/la")
+    cin = r.json().get("m2m:cin") if r.ok else None
+    if not cin or cin["ri"] == node.get("track_ri"):
+        return
+    node["track_ri"] = cin["ri"]
+    con = json.loads(cin["con"])
+    if con.get("type") != "track":
+        return
+    t0, old = made_at(cin), load(TRACKS).get(str(con["id"]), [])
+    new = [[round(t0 - age), lat, lon] for lat, lon, age in con["pts"] if abs(lat) <= 90 and abs(lon) <= 180]
+    fresh = [p for p in new if not old or p[0] > old[-1][0]]          # 服務重開時不會重複加
+    if fresh:
+        store(TRACKS, str(con["id"]), old + fresh)
+
+
+def place(st: dict | None) -> dict | None:
+    p = load(PLACE)
+    return {**p, "live": bool(is_online() and st and st.get("gps_fix"))} if p else None
+
+
+def last_track() -> list | None:
+    tracks = [t for t in load(TRACKS).values() if t]
+    return max(tracks, key=lambda t: t[-1][0]) if tracks else None
+
+
 def poll_loop() -> None:
-    hour_done = None
+    hour_done, turn = None, 0
     while True:
         try:
+            turn += 1
+            if turn % 3 == 0:
+                poll_track()
             r = svc.m2m("GET", f"/cse-in/{svc.NODE}/status/la")
             node["cse"] = True
             cin = r.json().get("m2m:cin") if r.ok else None
             if cin and cin["ri"] != node["ri"]:
-                made = datetime.strptime(cin["ct"].split(",")[0], "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc).timestamp()
+                made = made_at(cin)
                 st = json.loads(cin["con"])
                 now = time.time()
                 # 服務剛啟動時讀到的可能是很久以前的狀態，用建立時間判斷
                 node.update(ri=cin["ri"], seen=min(now, made + 1), status=st)
+                if st.get("gps_fix") and svc.map_link(st):
+                    PLACE.write_text(json.dumps({"lat": st["lat"], "lon": st["lon"], "at": round(made)}))
                 if now - made < OFFLINE_AFTER:
                     mot = st.get("mot") or []
                     for i, v in enumerate(mot):
@@ -123,7 +161,7 @@ def state() -> dict:
     return {
         "platform": node["cse"], "online": is_online(),
         "age_s": round(now - node["seen"], 1) if st else None,
-        "status": st, "map": svc.map_link(st),
+        "status": st, "map": svc.map_link(st), "place": place(st),
         "trace": [[round(t - now, 2), v, tilt] for t, v, tilt in list(trace) if now - t < 60],
         "llm": svc.ai_name(), "llm_ok": svc.llm_ok, "llm_note": svc.llm_note,
         "keys": {"deepseek": bool(svc.deepseek_key), "anthropic": svc.llm is not None, "telegram": bool(svc.TG_TOKEN)},   # 只說有沒有填，不回傳內容
@@ -138,7 +176,7 @@ def events() -> dict:
     for ev in svc.recent_events(500):
         i = event_id(ev)
         out.append({**ev, "id": i, "map": svc.map_link(ev), "alert": alerts.get(i), "review": reviews.get(i, "pending")})
-    return {"events": out[::-1], "uptime": load(UPTIME)}
+    return {"events": out[::-1], "uptime": load(UPTIME), "track": last_track()}
 
 
 def send_command(cmd: str) -> tuple[int, dict]:
