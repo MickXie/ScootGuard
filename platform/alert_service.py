@@ -495,9 +495,8 @@ def tg_send(text: str) -> bool:
     return False
 
 
-TG_KEYS = {"keyboard": [["上鎖", "解鎖"], ["找車", "現在狀況", "車在哪裡"], ["聖誕歌"]], "resize_keyboard": True, "is_persistent": True}
-TG_COMMANDS = {"聖誕歌": ("song", "車子開始播聖誕歌了。"), "/song": ("song", "車子開始播聖誕歌了。"),
-               "上鎖": ("arm", "已上鎖，5 秒後開始看守。"), "解鎖": ("disarm", "已解鎖。"), "找車": ("find", "車子已經出聲：「我在這裡！」"),
+TG_KEYS = {"keyboard": [["上鎖", "解鎖"], ["找車", "現在狀況", "車在哪裡"]], "resize_keyboard": True, "is_persistent": True}
+TG_COMMANDS = {"上鎖": ("arm", "已上鎖，5 秒後開始看守。"), "解鎖": ("disarm", "已解鎖。"), "找車": ("find", "車子已經出聲：「我在這裡！」"),
                "/lock": ("arm", "已上鎖，5 秒後開始看守。"), "/unlock": ("disarm", "已解鎖。"), "/find": ("find", "車子已經出聲：「我在這裡！」")}
 STALE_S = 60     # 電腦沒開時傳的控制訊息，之後才收到就不執行，免得車子在你不知道時解鎖
 

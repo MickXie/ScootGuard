@@ -63,7 +63,6 @@ arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,CDCOnBoo
 - 傾倒：和上鎖時的姿勢相差超過 45 度，持續 2 秒。
 - 邏輯測試：`c++ -std=c++17 tests/logic_test.cpp -o /tmp/t && /tmp/t`
 - AI 寫的警告語音：`voice_src/write_lines.py` 請 AI 寫候選 → 人挑選放進 `styles.tsv` → `neural_tts.py` → `build_styles.py`。
-- 聖誕歌：旋律是 Jingle Bells 副歌（1857 年，公有領域），由板子即時合成（`song.h`），沒有使用任何錄音。測試：`c++ -std=c++17 tests/song_test.cpp -o /tmp/s && /tmp/s`。repo 是公開的，不要放有版權的歌。
 - 重做語音：改 `voice_src/lines.tsv` 後執行 `platform/.venv/bin/python voice_src/build_voice.py`
 
 節點使用四個 oneM2M container：
@@ -73,7 +72,7 @@ arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,CDCOnBoo
 | `events` | 警報發生時（斷線時暫存，最多 20 筆） | 事件類型、等級、傾斜角度、GPS 位置 |
 | `status` | 每 2 秒（只在連線時，不暫存，平台保留 300 筆） | 上鎖狀態、GPS、傾斜角度、每 0.5 秒的最大搖晃幅度（g）、手機鑰匙狀態、最後執行的指令 |
 | `location` | 每次上鎖時；被移走後每 10 秒 | 停車位置、移動軌跡（`type: track`，每點附「幾秒前」）；用 ACP 限制只有節點和管理者能讀 |
-| `commands` | 網頁寫入，節點讀取 | `動作 編號`：`find` 出聲、`song` 播聖誕歌、`arm` 上鎖、`disarm` 解鎖、`test` 測試警報、`pair`／`unpair` 手機配對、`auto_on`／`auto_off` 自動上鎖、`sens_0`–`2` 靈敏度、`vol_0`–`2` 音量、`style_0`–`2` 警告語音 |
+| `commands` | 網頁寫入，節點讀取 | `動作 編號`：`find` 出聲、`arm` 上鎖、`disarm` 解鎖、`test` 測試警報、`pair`／`unpair` 手機配對、`auto_on`／`auto_off` 自動上鎖、`sens_0`–`2` 靈敏度、`vol_0`–`2` 音量、`style_0`–`2` 警告語音 |
 
 GPS 欄位：`gps_fix` 是否定位、`sats` 定位用衛星數、`sats_view` 看得到的衛星數、`lat` / `lon`（從沒定位過是 `null`）、`fix_age_s` 距離最後一次定位幾秒。
 
@@ -94,7 +93,7 @@ AI 的順序：DeepSeek key → Anthropic key → 本機 Claude Code → 內建�
 
 警報有座標時，服務會在 LLM 寫的文字後面自動附上 Google 地圖連結（座標由程式產生，不讓 LLM 自己寫，避免編造位置）。在 Telegram 傳 `/where` 或「車在哪」會讀 `status` 的最新一筆，回覆位置連結。
 
-在 Telegram 也可以按按鈕控制：上鎖、解鎖、找車、現在狀況、車在哪裡、聖誕歌（只接受私人聊天，群組裡的訊息不理會）。車子回報完成才會說成功；超過 60 秒前的控制訊息不執行。
+在 Telegram 也可以按按鈕控制：上鎖、解鎖、找車、現在狀況、車在哪裡（只接受私人聊天，群組裡的訊息不理會）。車子回報完成才會說成功；超過 60 秒前的控制訊息不執行。
 
 平台測試（不連網）：`platform/.venv/bin/python tests/platform_test.py`
 

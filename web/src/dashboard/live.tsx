@@ -88,7 +88,7 @@ export function LivePage({ st, log, reload }: { st: State | null; log: Log | nul
             <div className="lv-plot"><TiltChart trace={live} />{!on && <div className="lv-empty">沒有資料</div>}</div>
           </article>
           <article className="card"><div className="card-hd"><h3><span className="ic"><Icon name="gear" /></span>控制車子</h3></div>
-            <Commands st={st} list={["find", "test", "song"]} onDone={reload} />
+            <Commands st={st} list={["find", "test"]} onDone={reload} />
             <p className="note"><Icon name="shield" />指令寫進 oneM2M 平台，車子每 2 秒讀一次，做完會回報編號。</p></article>
         </div>
       </div>
