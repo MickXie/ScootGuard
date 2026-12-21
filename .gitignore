@@ -43,3 +43,4 @@ platform/.login_code
 platform/.cloudflared.pid
 platform/sightings.json
 platform/.demo_backup/
+tools/.osm_cache/

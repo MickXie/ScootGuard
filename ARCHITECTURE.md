@@ -278,3 +278,6 @@ platform/.venv/bin/python tests/relay_test.py              # 轉送加密、防�
 cd android && ./gradlew assembleDebug                      # App（JAVA_HOME 指到 Android Studio 的 jbr）
 cd web && npx tsc --noEmit -p . && npm run build           # 網頁
 ```
+
+- 示範的移動軌跡沿 OpenStreetMap 真實道路算（`tools/road_route.py`）：只走機車能走的路，騎車遵守單行道，牽車用走的可以逆向；不穿房子、不跨海。故事是車子停在海大濱海校門被牽走，在校門附近繞一圈，再騎到住處那一帶繞兩圈。住處座標執行時才從手機最近回報的位置讀（或 `load 緯度,經度`），不寫進程式；道路資料存在 `tools/.osm_cache/`（不上 GitHub）。
+- 地圖只自動畫 24 小時內的路線；更舊的（例如示範的）按地圖下方「看 x/x 的移動路線」才畫。

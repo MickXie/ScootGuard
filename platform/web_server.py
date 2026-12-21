@@ -144,9 +144,14 @@ def place(st: dict | None) -> dict | None:
     return ph
 
 
+def last_track_item() -> tuple:
+    """最新的一條軌跡：(編號, 軌跡)；沒有就是 (None, None)"""
+    tracks = [(k, t) for k, t in load(TRACKS).items() if t]
+    return max(tracks, key=lambda kt: kt[1][-1][0]) if tracks else (None, None)
+
+
 def last_track() -> list | None:
-    tracks = [t for t in load(TRACKS).values() if t]
-    return max(tracks, key=lambda t: t[-1][0]) if tracks else None
+    return last_track_item()[1]
 
 
 def poll_loop() -> None:
@@ -244,7 +249,7 @@ def events() -> dict:
     for ev in svc.recent_events(500):
         i = event_id(ev)
         out.append({**ev, "id": i, "map": svc.map_link(ev), "alert": alerts.get(i), "review": reviews.get(i, "pending")})
-    return {"events": out[::-1], "uptime": load(UPTIME), "track": last_track(), "sightings": relay.load_sightings()[-200:]}
+    return {"events": out[::-1], "uptime": load(UPTIME), "track": last_track(), "track_demo": str(last_track_item()[0] or "").startswith("demo"), "sightings": relay.load_sightings()[-200:]}
 
 
 def latest_alerts() -> dict:

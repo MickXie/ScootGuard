@@ -23,7 +23,7 @@ export type Ev = {
 };
 /** 手機目擊：[時間（秒）, 緯度, 經度, 誤差公尺, "demo"（示範資料才有）] */
 export type Sight = [number, number, number, number | null, string?];
-export type Log = { events: Ev[]; uptime: Record<string, number[]>; track?: [number, number, number][] | null; sightings?: Sight[] };
+export type Log = { events: Ev[]; uptime: Record<string, number[]>; track?: [number, number, number][] | null; track_demo?: boolean; sightings?: Sight[] };
 export type Command = "find" | "arm" | "disarm" | "test" | "pair" | "unpair" | "auto_on" | "auto_off" | "net_off" | "net_on" | `sens_${0 | 1 | 2}` | `vol_${0 | 1 | 2}` | `style_${0 | 1 | 2}`;
 
 export const api = <T,>(p: string): Promise<T> => fetch(p, { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); });

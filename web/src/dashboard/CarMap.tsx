@@ -20,15 +20,18 @@ function lastTrip(all: Sight[] | undefined): Sight[] {
 
 export function CarMap({ st, log, big }: { st: State | null; log: Log | null; big?: boolean }) {
   const box = useRef<HTMLDivElement>(null), map = useRef<L.Map | null>(null), layer = useRef<L.LayerGroup | null>(null), shown = useRef("");
-  const [noTiles, setNoTiles] = useState(false);
+  const [noTiles, setNoTiles] = useState(false), [showOld, setShowOld] = useState(false);
   // 路線只畫 24 小時內的：舊的路線（例如幾天前的示範資料）和現在的位置放在一起，地圖會縮得很遠、看起來像位置錯了
   const fresh = (t?: number) => t != null && Date.now() / 1000 - t < 86400;
   const p = st?.place ?? null, s = st?.status;
-  const track = log?.track && log.track.length > 1 && (fresh(log.track[log.track.length - 1][0]) || !p) ? log.track : null;
+  // 超過 24 小時的路線不自動畫，地圖下方給一個按鈕「看 x/x 的移動路線」
+  const anyTrack = log?.track && log.track.length > 1 ? log.track : null;
+  const oldTrack = !!anyTrack && !!p && !fresh(anyTrack[anyTrack.length - 1][0]);
+  const track = anyTrack && (!oldTrack || showOld) ? anyTrack : null;
   const trip = lastTrip(log?.sightings), seen = trip.length && (fresh(trip[trip.length - 1][0]) || !p) ? trip : null;
   // 都在 100 公尺內就是停在同一個地方（手機 GPS 會飄），只畫點、不連成路線
   const moved = !!seen && seen.some(([, la, lo]) => L.latLng(la, lo).distanceTo([seen[0][1], seen[0][2]]) > 100);
-  const key = JSON.stringify([p && [p.lat, p.lon], p?.live, track?.length, track?.[0][0], seen?.length, seen?.[seen.length - 1]?.[0]]);
+  const key = JSON.stringify([showOld, p && [p.lat, p.lon], p?.live, track?.length, track?.[0][0], seen?.length, seen?.[seen.length - 1]?.[0]]);
 
   useEffect(() => {
     const m = L.map(box.current!, { zoomControl: false, scrollWheelZoom: false, fadeAnimation: false }).setView(TAIWAN, 7);
@@ -72,7 +75,8 @@ export function CarMap({ st, log, big }: { st: State | null; log: Log | null; bi
         <a className="btn small" href={st?.map ?? `https://maps.google.com/?q=${p.lat},${p.lon}`} target="_blank" rel="noreferrer"><Icon name="pin" />用 Google 地圖開啟</a></div>}
       {p?.src === "phone" && <p className="cm-trk">車上 GPS 還沒定位，先用旁邊那支手機（聽得到車子的藍牙，約 30 公尺內）自己的 GPS 位置代替。</p>}
       {seen && <p className="cm-trk seen"><i />{seen.length > 1 && moved ? `${day(seen[0][0])} ${clock(seen[0][0])} 到 ${clock(seen[seen.length - 1][0])}，有 ${seen.length} 次手機看到車子，虛線是串起來的路線。` : seen.length > 1 ? `${day(seen[0][0])} ${clock(seen[0][0])} 到 ${clock(seen[seen.length - 1][0])}，有 ${seen.length} 次手機看到車子，都在同一個地方附近（沒有移動）。` : `最後一次有手機看到車子：${day(seen[0][0])} ${clock(seen[0][0])}。`}位置是那支手機回報的。{seen.some((x) => x[4]) ? "（示範資料）" : ""}</p>}
-      {track && <p className="cm-trk"><i />{clock(track[0][0])} 到 {clock(track[track.length - 1][0])} 移動了 {far(meters(track))}。{s?.tracking ? "正在記錄，沒網路時先存在車上。" : "已停止記錄。"}</p>}
+      {track && <p className="cm-trk"><i />{oldTrack ? `${day(track[0][0])} ` : ""}{clock(track[0][0])} 到 {clock(track[track.length - 1][0])} 移動了 {far(meters(track))}，路線是車上 GPS 記的。{oldTrack ? "" : s?.tracking ? "正在記錄，沒網路時先存在車上。" : "已停止記錄。"}{log?.track_demo ? "（示範資料）" : ""}</p>}
+      {oldTrack && <p className="cm-old"><button className="btn small ghost" onClick={() => setShowOld(!showOld)}>{showOld ? "收起舊路線，回到現在位置" : `看 ${day(anyTrack![0][0])} 的移動路線${log?.track_demo ? "（示範）" : ""}`}</button></p>}
     </div>
   );
 }

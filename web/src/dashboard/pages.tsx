@@ -304,10 +304,10 @@ function PhoneRow({ st }: { st: State | null }) {
           : <p className="desc">還沒有對外網址：需要 Cloudflare 臨時通道（<code>brew install cloudflared</code>）。</p>}
         {code && <p className="desc">登入碼：<strong className="login-code">{code}</strong></p>}
         {base && code && <QrPicker items={[
-          { name: "車主手機", text: `${url}#code=${code}`,
-            desc: <>用手機相機掃這一個就好：Chrome 會開儀表板並自動登入。Android 手機最上面會出現「裝 ScootGuard App」：按「1. 下載安裝」，裝好再按「2. 裝好後按這裡打開」，App 問「改用這個平台網址？」按「改用」。<br />App 已經裝了、只是網址換了：一樣掃這個，再按「2.」。QR code 裡有登入碼，不要拍給別人。</> },
-          ...(st?.phone?.apk ? [{ name: "已裝 App：換網址", text: `scootguard://open?url=${encodeURIComponent(base)}&code=${code}`,
-            desc: <>已經裝了 App、網址換了：用相機掃這個直接打開 App，按「改用」。</> }] : []),
+          ...(st?.phone?.apk ? [{ name: "裝 App", text: `${base}/scootguard.apk`,
+            desc: <>Android 手機用相機掃，下載後點開安裝（Chrome 問「允許安裝不明應用程式」選允許）。<br />裝好後再掃旁邊的「網址」，按最上面的「打開 App」，App 問「改用這個平台網址？」按「改用」。</> }] : []),
+          { name: "網址", text: `${url}#code=${code}`,
+            desc: <>用相機掃：Chrome 打開儀表板並自動登入。裝了 App 的話，按最上面的「打開 App」就會在 App 裡開。<br />網址換了也是掃這個。QR code 裡有登入碼，不要拍給別人。</> },
           { name: "給別人幫忙轉送", text: `${base}/relay`,
             desc: <>給沒裝 App 的人掃（Android Chrome）：開著網頁按一下就能幫忙轉送。不用登入，也看不到車子的資料。</> },
         ]} />}
