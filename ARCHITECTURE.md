@@ -140,6 +140,7 @@
 | `/app`、`/api/state`、`/api/events`、其他 `POST /api/*` | 要 | 儀表板；8091 在本機轉給 8088 |
 
 - **登入碼**：8 位數字，每次啟動平台重新產生，只印在終端機和電腦上的儀表板「系統」頁。
+- **QR code**：「系統」頁在電腦上產生（`qrcode` 套件，不連外部服務），內容是 `通道網址/app#code=登入碼`。`#` 後面不會送到伺服器，也不會留在 Cloudflare 的紀錄；登入頁讀到後自動送出，再把它從網址列拿掉。
 - 登入成功給一個 30 天的 cookie `sg_s`（HttpOnly、Secure、SameSite=Strict），平台只存它的 SHA-256（`platform/.phone_sessions.json`）。POST 會檢查 `Origin` 是同一個網址。
 - **輸錯**：同一個來源（Cloudflare 給的 `CF-Connecting-IP`）錯 5 次鎖 10 分鐘；所有來源加總錯 50 次才全部鎖。別人亂猜不會把車主鎖在外面。
 - 8088 本身仍然只綁 127.0.0.1，外面只能經過 8091 的登入檢查。

@@ -1,5 +1,6 @@
 // 分頁：總覽／警報紀錄／一週紀錄／問 AI／系統；「即時監測」在 live.tsx
 import { useEffect, useRef, useState } from "react";
+import QRCode from "qrcode";
 import { Icon } from "../shared/Icon";
 import { LEVEL, TYPE, WD, ago, detail, iso, isNight, linkText, lockWhy, post, powerText, recentAlarm, stamp, when, type Ev, type Log, type Review, type Secret, type State } from "./api";
 import { CarMap } from "./CarMap";
@@ -252,6 +253,7 @@ function RelayRow({ st }: { st: State | null }) {
         {url ? <p className="relay-url"><code>{url}</code>
           <button className="btn ghost small" onClick={() => { navigator.clipboard?.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "已複製" : "複製"}</button></p>
           : <p className="desc">還沒有對外網址：平台啟動時會自動開 Cloudflare 臨時通道，需要先 <code>brew install cloudflared</code>。</p>}
+        {url && <div className="qr-box"><Qr text={url} label="幫忙轉送的網址" /><p className="desc">給幫忙的人掃（Android Chrome）。這個不用登入，也看不到車子的資料。</p></div>}
         <p className="desc">{r?.ago_s != null ? `最後一次有手機轉送：${ago(r.ago_s)}，共 ${r.count} 次。` : "這次啟動後還沒有手機轉送過。"}
           {on && s?.via === "relay" ? "現在車子的狀態是經由手機轉送的。" : ""}</p>
         <p className="desc">展示用：</p>
@@ -262,6 +264,13 @@ function RelayRow({ st }: { st: State | null }) {
         {msg && <p className="desc" role="status">{msg}</p>}
       </div></div>
   );
+}
+
+/** 用手機相機掃的 QR code（在電腦上產生，不連外部服務） */
+function Qr({ text, label }: { text: string; label: string }) {
+  const [src, setSrc] = useState("");
+  useEffect(() => { QRCode.toDataURL(text, { margin: 1, width: 220, errorCorrectionLevel: "M" }).then(setSrc, () => setSrc("")); }, [text]);
+  return src ? <img className="qr" src={src} width={176} height={176} alt={label} /> : null;
 }
 
 /** 手機開儀表板：同一個通道網址的 /app，第一次要輸入登入碼 */
@@ -276,6 +285,8 @@ function PhoneRow({ st }: { st: State | null }) {
           <button className="btn ghost small" onClick={() => { navigator.clipboard?.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "已複製" : "複製"}</button></p>
           : <p className="desc">還沒有對外網址：需要 Cloudflare 臨時通道（<code>brew install cloudflared</code>）。</p>}
         {code && <p className="desc">登入碼：<strong className="login-code">{code}</strong></p>}
+        {url && code && <div className="qr-box"><Qr text={`${url}#code=${code}`} label="用手機相機掃描，自動登入儀表板" />
+          <p className="desc">用手機相機掃這個 QR code，會直接開啟儀表板並自動登入。<br />QR code 裡有登入碼，不要拍給別人。</p></div>}
       </div></div>
   );
 }

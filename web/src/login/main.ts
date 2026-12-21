@@ -6,6 +6,14 @@ const f = document.getElementById("f") as HTMLFormElement;
 const code = document.getElementById("code") as HTMLInputElement;
 const msg = document.getElementById("msg")!;
 
+// 從 QR code 來的：網址 # 後面帶登入碼（# 後面不會送到伺服器），自動登入後從網址列拿掉
+const fromQr = new URLSearchParams(location.hash.slice(1)).get("code");
+history.replaceState(null, "", location.pathname);
+if (fromQr && /^\d{8}$/.test(fromQr)) {
+  code.value = fromQr;
+  queueMicrotask(() => f.requestSubmit());
+}
+
 code.addEventListener("input", () => { msg.textContent = ""; code.value = code.value.replace(/\D/g, ""); });
 f.addEventListener("submit", async (e) => {
   e.preventDefault();

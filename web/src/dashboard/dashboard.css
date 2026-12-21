@@ -530,3 +530,6 @@ h1, h2, h3, h4 { letter-spacing: 0; }
 .relay-url code { word-break: break-all; background: var(--sunken); padding: 4px 8px; border-radius: 8px; }
 .relay-btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
 .login-code { font-size: 1.25rem; letter-spacing: .15em; font-variant-numeric: tabular-nums; }
+.qr-box { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: 10px 0 4px; }
+.qr-box .desc { flex: 1 1 180px; margin: 0; }
+.qr { border-radius: 10px; border: 1px solid var(--line-2); background: var(--surface); padding: 6px; image-rendering: pixelated; }
