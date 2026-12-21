@@ -29,12 +29,14 @@ import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
 import android.os.Build;
+import android.webkit.CookieManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.util.Base64;
 import android.util.Log;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -51,6 +53,8 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 被動轉送（像 AirTag）：
@@ -74,6 +78,8 @@ public class RelayService extends Service {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService net = Executors.newSingleThreadExecutor();
+    private final ScheduledExecutorService alertPoll = Executors.newSingleThreadScheduledExecutor();
+    private boolean polling = false;
     private BluetoothLeScanner scanner;
     private LocationManager lm;
     private volatile Location lastLoc;
@@ -100,7 +106,59 @@ public class RelayService extends Service {
         startForegroundNotice();
         startLocation();
         startScan();
+        if (!polling) { polling = true; alertPoll.scheduleWithFixedDelay(this::checkAlerts, 3, 5, TimeUnit.SECONDS); }
         return START_STICKY;
+    }
+
+    // ── 警報通知：每 5 秒問平台有沒有新警報，有就跳手機的系統通知（鎖螢幕也會跳） ──
+    // 用 App 登入儀表板時存的 cookie 問「通道網址/api/latest」，只拿最新 5 筆，不含示範資料。
+    // 第一次只記住現在最新的一筆，不會把以前的警報全部跳出來。
+    private void checkAlerts() {
+        try {
+            String base = base();
+            String cookie = base == null ? null : CookieManager.getInstance().getCookie(base);
+            if (cookie == null) return;                       // 還沒在 App 裡登入
+            HttpURLConnection c = (HttpURLConnection) new URL(base + "/api/latest").openConnection();
+            c.setConnectTimeout(8000); c.setReadTimeout(8000);
+            c.setRequestProperty("Cookie", cookie);
+            if (c.getResponseCode() != 200) { c.disconnect(); return; }
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            try (InputStream in = c.getInputStream()) { byte[] b = new byte[4096]; int n; while ((n = in.read(b)) > 0) buf.write(b, 0, n); }
+            c.disconnect();
+            JSONArray a = new JSONObject(buf.toString("UTF-8")).getJSONArray("alerts");
+            android.content.SharedPreferences sp = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
+            String seen = sp.getString("alert_seen", null);
+            if (seen == null) { sp.edit().putString("alert_seen", a.length() > 0 ? a.getJSONObject(a.length() - 1).getString("id") : "").apply(); return; }
+            int start = 0;
+            for (int i = 0; i < a.length(); i++) if (a.getJSONObject(i).getString("id").equals(seen)) start = i + 1;
+            for (int i = start; i < a.length(); i++) {
+                JSONObject e = a.getJSONObject(i);
+                if (e.optInt("age_s") > 600) { seen = e.getString("id"); continue; }      // 太舊的（手機關機很久）不補跳
+                if (e.isNull("text") && e.optInt("age_s") < 30) break;                 // AI 還在寫，下次再問
+                showAlert(e);
+                seen = e.getString("id");
+            }
+            sp.edit().putString("alert_seen", seen).apply();
+        } catch (Exception e) {
+            Log.i(TAG, "警報通知：" + e.getClass().getSimpleName());
+        }
+    }
+
+    private void showAlert(JSONObject e) {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (Build.VERSION.SDK_INT >= 26)
+            nm.createNotificationChannel(new NotificationChannel("alerts", "機車警報", NotificationManager.IMPORTANCE_HIGH));
+        String type = e.optString("type");
+        String what = "vibration".equals(type) ? "車身被搖晃" : "tipover".equals(type) ? "車子傾倒" : "moved".equals(type) ? "車子被移走" : "test".equals(type) ? "測試警報" : "有狀況";
+        String risk = e.isNull("risk") ? "" : "（風險" + e.optString("risk") + "）";
+        String text = e.isNull("text") ? "請打開 App 查看。" : e.optString("text");
+        PendingIntent open = PendingIntent.getActivity(this, 2, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, "alerts") : new Notification.Builder(this);
+        Notification n = b.setSmallIcon(android.R.drawable.stat_sys_warning)
+                .setContentTitle("ScootGuard：" + what + risk)
+                .setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text))
+                .setContentIntent(open).setAutoCancel(true).setCategory(Notification.CATEGORY_ALARM).build();
+        nm.notify(e.optString("id").hashCode(), n);
     }
 
     private String base() { return getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE).getString("url", null); }
@@ -298,6 +356,7 @@ public class RelayService extends Service {
         if (lm != null) lm.removeUpdates(locListener);
         end("服務停止");
         net.shutdownNow();
+        alertPoll.shutdownNow();
         super.onDestroy();
     }
 }

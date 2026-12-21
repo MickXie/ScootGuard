@@ -408,7 +408,7 @@ class RelayWeb(BaseHTTPRequestHandler):
             return self.reply(302, b"", "text/plain", {"Location": "/login"})
         if path in ("/", "/app", "/app/"):
             return self.file("index.html" if path == "/" else "app.html")
-        if path in ("/api/state", "/api/events"):
+        if path in ("/api/state", "/api/events", "/api/latest"):
             return self.to_dashboard("GET")
         self.reply(404, b"not found", "text/plain")
 

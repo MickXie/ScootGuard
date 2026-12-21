@@ -247,6 +247,25 @@ def events() -> dict:
     return {"events": out[::-1], "uptime": load(UPTIME), "track": last_track(), "sightings": relay.load_sightings()[-200:]}
 
 
+def latest_alerts() -> dict:
+    """給手機 App 跳系統通知：最新 5 筆警報（不含示範資料），由舊到新。App 每 5 秒問一次，所以要小。
+    text 是 None 代表 AI 還在寫（最多 4 秒），App 會等下一次再問。"""
+    alerts, now = load(ALERTS), time.time()
+    out = []
+    for ev in svc.recent_events(30):
+        if ev.get("demo") or ev.get("level", 0) < 2:
+            continue
+        i = event_id(ev)
+        try:
+            age = now - datetime.strptime(ev["received_at"], "%Y-%m-%d %H:%M:%S").timestamp()
+        except (KeyError, ValueError):
+            age = 0
+        al = alerts.get(i) or {}
+        out.append({"id": i, "type": ev.get("type"), "level": ev.get("level"), "text": al.get("text"),
+                    "risk": al.get("risk"), "age_s": round(age)})
+    return {"alerts": out[-5:]}
+
+
 def send_command(cmd: str) -> tuple[int, dict]:
     if cmd not in COMMANDS | INTERNAL and not OTA_CMD.fullmatch(cmd):
         return 400, {"error": "不認得的指令"}
@@ -286,6 +305,8 @@ class Web(BaseHTTPRequestHandler):
             return self.js(state())
         if path == "/api/events":
             return self.js(events())
+        if path == "/api/latest":
+            return self.js(latest_alerts())
         name = {"/": "index.html", "/app": "app.html", "/app/": "app.html"}.get(path, path.lstrip("/"))
         f = (DIST / name).resolve()
         if not f.is_relative_to(DIST.resolve()) or not f.is_file():

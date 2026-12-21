@@ -232,7 +232,8 @@ function NotifyRow() {
     <div className="set-row"><div><h3>警報通知</h3><p className="desc">有新警報時，網頁右上角一定會跳出通知。看別的視窗時，也可以用電腦的系統通知。</p></div>
       <div><label className="switch"><span>電腦系統通知</span><input type="checkbox" checked={on} disabled={!canNotify} onChange={(e) => flip(e.target.checked)} /></label>
         {msg && <p className="msg err" role="status">{msg}</p>}
-        <p className="desc">這個網頁要開著才會通知，放在背景太久可能會晚一點；最可靠的是 Telegram。</p></div></div>
+        <p className="desc">這個網頁要開著才會通知，放在背景太久可能會晚一點。</p>
+        <p className="desc">手機：裝了 ScootGuard App（Android）就會跳手機的系統通知，鎖螢幕也收得到，約 5 秒內。手機的 Chrome 不能跳通知，請用 App 或 Telegram。</p></div></div>
   );
 }
 /** 手機轉送：給幫忙的人打開的網址，以及展示用的「假裝沒網路」 */
