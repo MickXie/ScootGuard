@@ -240,7 +240,8 @@ public class RelayService extends Service {
                 j.put("lat", l.getLatitude()).put("lon", l.getLongitude()).put("acc", l.getAccuracy());
             }
             JSONObject res = post(base + "/api/beacon", j);
-            if (res != null) { lastDevice = dev; lastVerifiedAt = System.currentTimeMillis(); }   // 200 = 平台驗證通過
+            // fresh = 平台驗證通過，而且是這次開機第一次收到的廣播；錄下來重播的不會是 fresh
+            if (res != null && res.optBoolean("fresh")) { lastDevice = dev; lastVerifiedAt = System.currentTimeMillis(); }
             boolean connect = res != null && res.optBoolean("connect");
             setStatus("被動轉送：看到車子 " + seen + " 次" + (connect ? "，車子需要幫忙，連線中⋯" : ""));
             if (connect) main.post(() -> startSession(dev));

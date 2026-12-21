@@ -306,8 +306,9 @@ def handle_beacon(body: dict) -> dict | None:
     with _mlock:
         newest = _marks().get("max_boot", 0)
     if boot < newest:                       # 舊開機的廣播（被錄下來重放）：不記錄、不叫人連
-        return {"connect": False}
-    if fresh(boot, "b", ctr):               # 同一則廣播會被聽到很多次，只記第一次
+        return {"connect": False, "fresh": False}
+    # new = 這次開機第一次收到的廣播。App 只對 new 的發送者做手機鑰匙配對：錄下來重播的一定不是 new
+    if new := fresh(boot, "b", ctr):        # 同一則廣播會被聽到很多次，只記第一次
         beacon_stats["count"] += 1
         lat, lon = _num(body.get("lat"), -90, 90), _num(body.get("lon"), -180, 180)
         sighting.update(t=time.time(), armed=bool(flags & 1), wifi=bool(flags & 2), net_off=bool(flags & 4),
@@ -322,10 +323,10 @@ def handle_beacon(body: dict) -> dict | None:
                 add_sighting(time.time(), lat, lon, acc)
     # 車子自己連得到平台就不用麻煩手機；連不到時，有事件要送或有指令還沒到才叫手機連過去
     if flags & 2:
-        return {"connect": False}
+        return {"connect": False, "fresh": new}
     cmd = pending_command()
     done = str((web.node["status"] or {}).get("last_cmd", ""))
-    return {"connect": bool(queued) or bool(cmd and cmd.split(" ")[1] != done)}
+    return {"connect": bool(queued) or bool(cmd and cmd.split(" ")[1] != done), "fresh": new}
 
 
 def relay_url() -> str | None:

@@ -90,21 +90,23 @@ relay.web = SimpleNamespace(is_online=lambda: False, node={"status": {"last_cmd"
 cmd["con"] = f"find {int(time.time() * 1000)}"
 out = relay.handle_beacon({"p": base64.b64encode(b).decode(), "lat": 25.15, "lon": 121.77, "acc": 12})
 check("聽到廣播：記下手機位置和車子狀態", relay.sighting.get("lat") == 25.15 and relay.sighting.get("armed") is True and relay.sighting.get("queued") == 2)
-check("車子沒網路、有 2 筆事件：叫手機連過去", out == {"connect": True})
+check("車子沒網路、有 2 筆事件：叫手機連過去（第一次收到是 fresh）", out == {"connect": True, "fresh": True})
 nb = relay.seal_beacon(k, 9, 2, bytes([1 | 2, 0, 255, 0]))
-check("車子自己有 Wi-Fi：不用連", relay.handle_beacon({"p": base64.b64encode(nb).decode()}) == {"connect": False})
+check("車子自己有 Wi-Fi：不用連", relay.handle_beacon({"p": base64.b64encode(nb).decode()})["connect"] is False)
 cmd["con"] = "find 1"
 relay.web = SimpleNamespace(is_online=lambda: False, node={"status": {"last_cmd": "1"}})
 nb = relay.seal_beacon(k, 9, 3, bytes([1, 0, 255, 0]))
-check("沒事件、指令也已經做過：不用連", relay.handle_beacon({"p": base64.b64encode(nb).decode()}) == {"connect": False})
+check("沒事件、指令也已經做過：不用連", relay.handle_beacon({"p": base64.b64encode(nb).decode()})["connect"] is False)
 cmd["con"] = f"find {int(time.time() * 1000)}"
 nb = relay.seal_beacon(k, 9, 4, bytes([1, 0, 255, 0]))
-check("有新指令還沒送到車子：叫手機連過去", relay.handle_beacon({"p": base64.b64encode(nb).decode()}) == {"connect": True})
+check("有新指令還沒送到車子：叫手機連過去", relay.handle_beacon({"p": base64.b64encode(nb).decode()})["connect"] is True)
 t = relay.sighting["t"]; relay.sighting["t"] = 0
 relay.handle_beacon({"p": base64.b64encode(nb).decode(), "lat": 1, "lon": 1})
 check("同一則廣播再聽到一次：不重複記錄（位置不被蓋掉）", relay.sighting["t"] == 0 and relay.sighting["lat"] == 25.15)
 old = relay.seal_beacon(k, 3, 99, bytes([0, 0, 255, 0]))
-check("舊開機的廣播（重放）：不記錄、不叫人連", relay.handle_beacon({"p": base64.b64encode(old).decode()}) == {"connect": False} and relay.sighting["t"] == 0)
+check("舊開機的廣播（重放）：不記錄、不叫人連", relay.handle_beacon({"p": base64.b64encode(old).decode()}) == {"connect": False, "fresh": False} and relay.sighting["t"] == 0)
+nb2 = relay.seal_beacon(k, 9, 50, bytes([1, 2, 255, 0]))
+check("新廣播 fresh，同一則重播就不是（手機鑰匙只對 fresh 的配對）", relay.handle_beacon({"p": base64.b64encode(nb2).decode()})["fresh"] is True and relay.handle_beacon({"p": base64.b64encode(nb2).decode()})["fresh"] is False)
 check("亂填的位置不採用", relay._num("abc", -90, 90) is None and relay._num(200, -90, 90) is None)
 
 print("全部通過" if not fails else f"失敗 {fails} 項")
