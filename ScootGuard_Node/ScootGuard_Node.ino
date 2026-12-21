@@ -663,7 +663,6 @@ void setup() {
   Serial.println("\n=== ScootGuard 節點 ===");
   setCpuFrequencyMhz(80);             // 輕度省電：240 → 80 MHz，Wi-Fi 和藍牙最低需要 80
   Serial.printf("韌體版本 %s｜CPU %lu MHz\n", FW_VERSION, (unsigned long)getCpuFrequencyMhz());
-  bootId = esp_random() & 0x7fffffff;
   if (!relayBox.begin(CSE_TOKEN)) Serial.println("轉送加密啟動失敗");
   pinMode(PIN_LED, OUTPUT);
   pinMode(PIN_AMP_SD, OUTPUT);
@@ -686,6 +685,8 @@ void setup() {
   vol = constrain(prefs.getInt("vol", 2), 0, 2);
   style = constrain(prefs.getInt("style", 0), 0, 2);
   lastCmdNum = prefs.getULong64("lcmd", 0);
+  bootId = prefs.getUInt("boot", 0) + 1;   // 開機編號只會變大（存起來）：平台拒收比最新還舊的開機的封包
+  prefs.putUInt("boot", bootId);
   xTaskCreatePinnedToCore(motionTask, "motion", 4096, nullptr, 3, nullptr, 1);
 
   Serial1.setRxBufferSize(2048);  // 播語音時會卡住幾秒，緩衝區大一點才不會漏掉 NMEA

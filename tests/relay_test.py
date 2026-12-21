@@ -65,6 +65,14 @@ rep = json.loads(relay.open_packet(k, relay.handle(old)))
 check("重放更早的事件：不再寫入，但還是回確認", ne == 2 and len([p for p in posted if p[0].endswith("/events")]) == 2 and rep["ack"] == 3)
 relay.MARKS.write_text(relay.MARKS.read_text())    # 模擬平台重開：記錄在檔案裡
 check("平台重開後還記得（存檔）", not relay.fresh(7, "e", 4) and relay.fresh(7, "e", 5) and relay.fresh(8, "e", 0))
+check("有了較新的開機後，舊開機的封包（被留著晚點送）一律不收", not relay.fresh(7, "s", 999) and not relay.fresh(7, "e", 999))
+
+relay.LOGIN_CODE = "24681357"
+relay.SESSIONS = relay.MARKS.parent / "s.json"   # 不動到真的登入記錄
+for _ in range(5):
+    relay.try_login("00000000", "1.1.1.1")
+check("同一個來源輸錯 5 次會被鎖", relay.try_login(relay.LOGIN_CODE, "1.1.1.1")[0] == 429)
+check("別的來源（車主）不受影響，碼對就能登入", relay.try_login(relay.LOGIN_CODE, "2.2.2.2")[0] == 200)
 
 cmd["con"] = f"disarm {int(time.time() * 1000) - 700_000}"
 rep = json.loads(relay.open_packet(k, relay.handle(relay.seal(k, json.dumps(st).encode()))))

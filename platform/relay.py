@@ -38,7 +38,8 @@ RELAY_PORT, OTA_PORT = 8091, 8092
 LOGIN_CODE = f"{secrets.randbelow(10**8):08d}"
 SESSIONS = HERE / ".phone_sessions.json"
 SESSION_DAYS, MAX_FAILS, LOCK_S = 30, 5, 600
-login_fails = {"n": 0, "until": 0.0}
+login_fails: dict = {}                  # 來源 IP → {"n": 錯幾次, "until": 鎖到幾點}；"*" 是全部加總
+GLOBAL_FAILS = 50                       # 全部來源 10 分鐘內錯 50 次才全鎖（防大量 IP 一起猜）
 _slock = threading.Lock()
 
 
@@ -54,19 +55,28 @@ def _load_sessions() -> dict:
         return {}
 
 
-def try_login(code: str) -> tuple[int, dict, str | None]:
-    """回傳（HTTP 狀態, 回應, 新 cookie 權杖或 None）。輸錯 5 次鎖 10 分鐘。"""
+def try_login(code: str, ip: str = "?") -> tuple[int, dict, str | None]:
+    """回傳（HTTP 狀態, 回應, 新 cookie 權杖或 None）。
+    同一個來源輸錯 5 次鎖那個來源 10 分鐘；別人亂猜不會把車主鎖在外面。"""
     now = time.time()
     with _slock:
-        if now < login_fails["until"]:
-            return 429, {"error": f"輸錯太多次，請 {int(login_fails['until'] - now) // 60 + 1} 分鐘後再試"}, None
+        for k in [k for k, v in login_fails.items() if v["until"] < now and now - v.get("t", now) > LOCK_S]:
+            del login_fails[k]
+        for who in (ip, "*"):
+            f = login_fails.get(who)
+            if f and now < f["until"]:
+                return 429, {"error": f"輸錯太多次，請 {int(f['until'] - now) // 60 + 1} 分鐘後再試"}, None
         if not secrets.compare_digest(str(code), LOGIN_CODE):
-            login_fails["n"] += 1
-            if login_fails["n"] >= MAX_FAILS:
-                login_fails.update(n=0, until=now + LOCK_S)
-                print("[手機] 登入碼輸錯 5 次，鎖 10 分鐘")
+            for who, limit in ((ip, MAX_FAILS), ("*", GLOBAL_FAILS)):
+                f = login_fails.setdefault(who, {"n": 0, "until": 0.0, "t": now})
+                if now - f["t"] > LOCK_S:
+                    f.update(n=0, t=now)
+                f["n"] += 1
+                if f["n"] >= limit:
+                    f.update(n=0, until=now + LOCK_S, t=now)
+                    print(f"[手機] 登入碼輸錯太多次，鎖 10 分鐘（{'全部' if who == '*' else '一個來源'}）")
             return 401, {"error": "登入碼不對"}, None
-        login_fails["n"] = 0
+        login_fails.pop(ip, None)
         tok = secrets.token_urlsafe(32)
         s = _load_sessions()
         s[_h(tok)] = now + SESSION_DAYS * 86400
@@ -102,16 +112,18 @@ def _marks() -> dict:
 
 
 def fresh(boot: int, kind: str, n: int) -> bool:
-    """n 比這次開機、這一類封包看過的都大才算新的，並記下來。"""
+    """開機編號不能比看過最新的還舊；n 要比這次開機、這一類封包看過的都大，才算新的。"""
     with _mlock:
         m = _marks()
+        if boot < m.get("max_boot", 0):  # 舊開機的封包（被人留著晚點才送）一律不收
+            return False
         k = f"{boot}:{kind}"
         if n <= m.get(k, -1):
             return False
-        m.pop(k, None)
-        m[k] = n                        # 放到最後：刪舊的時候先刪最久沒用的開機
-        while len(m) > 200:
-            m.pop(next(iter(m)))
+        m["max_boot"] = max(boot, m.get("max_boot", 0))
+        m[k] = n
+        for old in [x for x in m if x != "max_boot" and int(x.split(":")[0]) < m["max_boot"]]:
+            del m[old]                  # 舊開機已經全部拒收，不用再記
         MARKS.write_text(json.dumps(m))
         return True
 stats = {"last": 0.0, "count": 0}        # 最後一次有手機轉送的時間、總共轉送幾筆
@@ -266,7 +278,9 @@ class RelayWeb(BaseHTTPRequestHandler):
         body = self.rfile.read(n)
         if self.path == "/api/login" and n < 200 and self.same_site():
             try:
-                code, out, tok = try_login(str(json.loads(body).get("code", "")))
+                # 經 Cloudflare 來的請求，真實來源在 CF-Connecting-IP（Cloudflare 會覆寫，外人改不了）
+                ip = self.headers.get("CF-Connecting-IP") or self.client_address[0]
+                code, out, tok = try_login(str(json.loads(body).get("code", "")), ip)
             except ValueError:
                 code, out, tok = 400, {"error": "請求內容不正確"}, None
             extra = {"Set-Cookie": f"sg_s={tok}; Max-Age={SESSION_DAYS * 86400}; Path=/; HttpOnly; Secure; SameSite=Strict"} if tok else None

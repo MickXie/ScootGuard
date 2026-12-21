@@ -59,7 +59,11 @@ class PhoneKey {
     down = rs.createCharacteristic(RELAY_DOWN, BLEProperty::Write, BLEPermission::WriteOpen);
     up.setValue(String(""));
     down.onWrite([this](BLECharacteristic &chr, const BLEConnInfo &c) {
-      for (auto &s : slot) if (s.used && s.handle == c.getHandle() && s.role == ROLE_UNKNOWN) s.role = ROLE_HELPER;
+      // 幫忙轉送最多佔 SLOTS-1 個位置，至少留一個給車主手機（不然自動解鎖會被別人擋掉）
+      for (auto &s : slot) if (s.used && s.handle == c.getHandle() && s.role == ROLE_UNKNOWN) {
+        if (helpers() >= SLOTS - 1) { server.disconnect(s.handle); return; }
+        s.role = ROLE_HELPER;
+      }
       size_t n = 0; const uint8_t *d = chr.getValue(&n);
       if (n > 1 && n <= sizeof(inbox) && !inboxFull) { memcpy(inbox, d, n); inboxLen = n; inboxFull = true; }   // 只說 hi（1 byte）時不用處理
     });
