@@ -205,7 +205,7 @@ export function SystemPage({ st, big, setBig }: { st: State | null; big: boolean
         <p>標記 2 次搖晃誤報，靈敏度會自動調低一級。22:00 到 6:00 音量最多到「中」。</p></div></div>
       <div className="set-row about"><div><h3>資料</h3></div><div>
         <p>這裡的狀態和紀錄都來自車上的節點，沒有模擬資料。從網頁觸發的測試警報會標成「測試」，不算進統計。</p>
-        <p>紀錄存在這台電腦。產生通知和回答問題時，事件內容會送給 Claude，如果有定位也包含座標。</p></div></div>
+        <p>紀錄存在這台電腦。產生通知和回答問題時，事件內容會送給 Claude，不包含座標。</p></div></div>
       <div className="set-row about"><div><h3>關於</h3></div><div><p>ScootGuard：機車防盜與找車。國立臺灣海洋大學資工系「物聯網技術與應用」期末專題，第 11 組。</p></div></div>
     </article>
   );

@@ -109,7 +109,10 @@ def setup_cse() -> None:
 
 
 def protect_location() -> None:
-    """位置只給車主的節點和管理者：用 oneM2M 存取控制政策（ACP）鎖住有座標的 container。"""
+    """位置只給車主的節點和管理者：用 oneM2M 存取控制政策（ACP）鎖住有座標的 container。
+
+    限制：ACME 用 X-M2M-Origin 認身分，沒有驗證，同一個 Wi-Fi 的人可以冒充。正式使用要加上憑證或 TLS。
+    """
     who = {"acr": [{"acor": ["CAdmin", "CScootGuardNode01"], "acop": 63}]}
     m2m("POST", "/cse-in", 1, {"m2m:acp": {"rn": "acpOwner", "pv": who, "pvs": who}})
     r = m2m("GET", "/cse-in/acpOwner")
@@ -167,7 +170,7 @@ ALERT_SYSTEM = (
     "你是 ScootGuard 機車防盜系統的警報助理。根據一筆感測事件，用繁體中文寫一則給車主的手機通知，"
     "兩句以內、不超過 60 字：第一句說發生什麼事和嚴重程度，第二句建議車主下一步。"
     "type=vibration 是車被搖晃，type=tipover 是車倒了，type=moved 是車子離開停車位置超過 100 公尺，type=test 是車主自己按的測試警報，請說明這是測試；level 2 是第一次警報、3 是再犯、4 是持續騷擾。"
-    "tilt_deg 為 -1 代表沒有傾斜資料。gps_fix=false 或 lat 為 null 代表沒有即時定位。"
+    "tilt_deg 為 -1 代表沒有傾斜資料。gps_fix=false 代表沒有即時定位。"
     "不要寫出經緯度或網址（系統會自動附上地圖連結），不要加表情符號，不要編造事件裡沒有的資訊。"
     "另外依搖晃強度、次數、時段、類型判斷風險；rule_risk 是程式的初步判斷，可以調整。"
     "輸出格式：第一行只寫「風險：低」、「風險：中」或「風險：高」，第二行開始寫通知。"
@@ -181,9 +184,16 @@ QA_SYSTEM = (
 
 def map_link(d: dict | None) -> str | None:
     """有座標就回傳 Google 地圖連結；由程式產生，不讓 LLM 自己寫座標，避免編造位置。"""
-    if not d or d.get("lat") is None or d.get("lon") is None:
+    try:
+        lat, lon = float(d["lat"]), float(d["lon"])
+    except (TypeError, KeyError, ValueError):
         return None
-    return f"https://maps.google.com/?q={d['lat']:.6f},{d['lon']:.6f}"
+    return f"https://maps.google.com/?q={lat:.6f},{lon:.6f}" if abs(lat) <= 90 and abs(lon) <= 180 else None
+
+
+def no_coords(d: dict | None) -> dict | None:
+    """送給 AI 前拿掉座標：AI 只需要知道有沒有定位，地圖連結由程式附上。"""
+    return {k: v for k, v in d.items() if k not in ("lat", "lon")} if d else d
 
 
 def latest_status() -> dict | None:
@@ -327,8 +337,8 @@ def answer(text: str) -> dict:
     if text.strip(" ?？。") in ("/where", "車在哪", "車在哪裡", "我的車在哪", "我的車在哪裡"):
         return {"text": where_text(), "by": "system"}
     events, st = recent_events(), latest_status()
-    prompt = (f"現在時間：{datetime.now():%Y-%m-%d %H:%M}\n最新狀態：{json.dumps(st, ensure_ascii=False)}\n"
-              f"事件紀錄（JSON，每行一筆）：\n{json.dumps(events, ensure_ascii=False)}\n\n車主的問題：{text}")
+    prompt = (f"現在時間：{datetime.now():%Y-%m-%d %H:%M}\n最新狀態：{json.dumps(no_coords(st), ensure_ascii=False)}\n"
+              f"事件紀錄（JSON，每行一筆）：\n{json.dumps([no_coords(e) for e in events], ensure_ascii=False)}\n\n車主的問題：{text}")
     out = ask_llm(QA_SYSTEM, prompt)
     if out is None:
         return {"text": f"目前共有 {len(events)} 筆事件紀錄（AI 沒有回應，無法回答細節）。", "by": "system"}
@@ -403,7 +413,7 @@ def handle_event(ev: dict) -> None:
         return
     n, why = rule_risk(ev)
     risk = RISKS[n]
-    written = ask_llm(ALERT_SYSTEM, json.dumps({**ev, "rule_risk": risk, "rule_reasons": why}, ensure_ascii=False))
+    written = ask_llm(ALERT_SYSTEM, json.dumps({**no_coords(ev), "rule_risk": risk, "rule_reasons": why}, ensure_ascii=False))
     if written and (m := re.match(r"\s*風險[：:]\s*([低中高])\s*", written)):
         risk, written = m[1], written[m.end():].strip()
     text = written or template_alert(ev)

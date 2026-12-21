@@ -37,6 +37,7 @@ cp platform/secrets.env.example platform/secrets.env             # 選填：API 
 - **手機鑰匙沒有用真手機測過**：配對、走遠上鎖、靠近解鎖。遠近門檻在 `logic.h` 的 `NEAR_DBM`、`FAR_DBM`。iPhone／Android 會不會自動重連要實測。
 - **搖晃門檻沒有在真機車上調過**：預設 0.25 g 是估算值。序列埠輸入 `m` 可以看 10 秒的實際幅度。
 - **LLM 登入過期**：原本那台電腦的 Claude Code 需要重新 `/login`，目前警報用範本。
+- **oneM2M 沒有身分驗證**：ACP 靠 `X-M2M-Origin` 認身分，同一個 Wi-Fi 的人可以冒充節點。展示可以接受，報告要列為限制；正式使用要加憑證或 TLS。
 - Telegram 還沒設定；GPS 還沒在戶外定位成功過，所以「移走 100 公尺」警報和停車位置只測過邏輯。
 
 ## 對照提案
