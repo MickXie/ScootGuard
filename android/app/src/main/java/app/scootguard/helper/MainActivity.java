@@ -16,6 +16,8 @@ import android.view.Gravity;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.JsResult;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -71,6 +73,27 @@ public class MainActivity extends Activity {
                 } catch (SecurityException e) { return "no_permission"; }
             }
         }, "ScootGuardApp");
+        // WebView 預設不顯示網頁的 confirm()/alert()，confirm 會直接當成「取消」（例如「移除手機」按了沒反應）。
+        // 這裡改用 Android 的對話框顯示。
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onJsConfirm(WebView v, String url, String message, JsResult r) {
+                new AlertDialog.Builder(MainActivity.this).setMessage(message)
+                        .setPositiveButton("確定", (d, w) -> r.confirm())
+                        .setNegativeButton("取消", (d, w) -> r.cancel())
+                        .setOnCancelListener(d -> r.cancel())
+                        .show();
+                return true;
+            }
+            @Override
+            public boolean onJsAlert(WebView v, String url, String message, JsResult r) {
+                new AlertDialog.Builder(MainActivity.this).setMessage(message)
+                        .setPositiveButton("好", (d, w) -> r.confirm())
+                        .setOnCancelListener(d -> r.confirm())
+                        .show();
+                return true;
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
