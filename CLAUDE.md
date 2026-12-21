@@ -1,6 +1,6 @@
 # ScootGuard
 
-機車防盜與找車的期末專題。**先讀 `HANDOFF.md`**：目前進度、未解決的問題、換電腦怎麼重建都在那裡。接線和 oneM2M 資料格式在 `README.md`。
+機車防盜與找車的期末專題。**先讀 `HANDOFF.md`**：今晚要完成的清單、目前進度、未解決的問題、換電腦怎麼重建都在那裡。接線和 oneM2M 資料格式在 `README.md`。
 
 ## 規則
 - 回答和介面都用繁體中文，句子簡單。
@@ -11,7 +11,7 @@
 
 ## 程式
 - `ScootGuard_Node/logic.h`：上鎖、搖晃、移走的判斷，不依賴 Arduino。改了就跑 `c++ -std=c++17 tests/logic_test.cpp -o /tmp/t && /tmp/t`。
-- `ScootGuard_Node/phone_key.h`：手機當鑰匙（BLE）。`voice_clips.h` 是產生出來的，改 `voice_src/lines.tsv` 後執行 `platform/.venv/bin/python voice_src/build_voice.py`。
+- `ScootGuard_Node/phone_key.h`：手機當鑰匙（BLE）。`voice_clips.h` 是產生出來的，改 `voice_src/lines.tsv` 後執行 `platform/.venv/bin/python voice_src/build_voice.py`。換成別的聲音或錄音用 `--from <資料夾>`。
 - I2C 只有 `motionTask` 會讀 MPU6050；其他地方用 `nowX/nowY/nowZ`，不要直接讀。
 - 節點的狀態欄位改了，要一起改 `platform/web_server.py` 和 `web/src/dashboard/api.ts`。
 - 網頁顏色只寫在 `web/src/shared/theme.css`；首頁和儀表板的 CSS 不能同時載入；動畫要尊重 `prefers-reduced-motion`。
