@@ -85,7 +85,13 @@ export function LockCard({ st, onDone }: { st: State | null; onDone?: () => void
   const s = st?.status, off = busy || !(st?.online || st?.phone_near);
   const go = async (c: Command) => {
     setBusy(true); setErr("");
-    try { if (!(await runCommand(c))) setErr("20 秒內沒有收到車子的回報"); } catch (e) { setErr((e as Error).message); }
+    try {
+      if (!(await runCommand(c))) setErr("20 秒內沒有收到車子的回報");
+      else if (c === "pair" && window.ScootGuardApp?.pairKey) {      // 在 App 裡：由 App 發起配對，系統會跳配對視窗
+        const r = window.ScootGuardApp.pairKey();
+        setErr({ started: "", no_device: "這支手機還沒聽到車子的藍牙，靠近車子一點，等幾秒再按一次。", bonded: "這支手機之前配對過舊的 ScootGuard：到「設定 → 藍牙」把 ScootGuard 取消配對，再按一次。", no_permission: "App 沒有藍牙權限：到手機設定 → 應用程式 → ScootGuard → 權限，允許「附近的裝置」。", failed: "手機沒有開始配對，請再按一次。" }[r] ?? "");
+      }
+    } catch (e) { setErr((e as Error).message); }
     setBusy(false); onDone?.();
   };
   const phone = !s?.phone ? "—" : { none: "還沒配對", pairing: "等待手機配對⋯", near: `已連線${s.phone_rssi != null ? `（${s.phone_rssi} dBm）` : ""}`, away: "不在附近" }[s.phone];
@@ -102,7 +108,7 @@ export function LockCard({ st, onDone }: { st: State | null; onDone?: () => void
         <div><dt>喇叭音量<small>換音量會試播一次</small></dt><dd><Seg k="vol" cur={s?.vol} names={["小", "中", "大"]} /></dd></div>
         <div><dt>警告語音<small>標準之外的台詞由 AI 撰寫，換了會試播</small></dt><dd><Seg k="style" cur={s?.style} names={["標準", "AI 正經", "AI 搞笑"]} /></dd></div>
       </dl>
-      {s?.phone === "pairing" && <p className="note">60 秒內打開手機的「設定 → 藍牙」，點「ScootGuard」並同意配對。</p>}
+      {s?.phone === "pairing" && <p className="note">{window.ScootGuardApp?.pairKey ? "手機會跳出「要配對嗎？」，按「配對」。60 秒內沒完成就再按一次「配對手機」。" : "60 秒內打開手機的「設定 → 藍牙」，點「ScootGuard」並同意配對。Android 說「需要應用程式」的話，改在 ScootGuard App 裡按「配對手機」。"}</p>}
       {err && <p className="msg err" role="status">{err}</p>}
     </Card>
   );
@@ -126,7 +132,7 @@ export function Tooltip() {
 
 /* ---------- 找車：車子離手機多遠 ---------- */
 // 藍牙訊號強度換成遠近。門檻參考實測：車子旁邊 -50～-63 dBm、隔一個房間 -71～-87 dBm（ScootGuard_Node/logic.h 的 NEAR_DBM、FAR_DBM）
-declare global { interface Window { ScootGuardApp?: { rssi(): string } } }
+declare global { interface Window { ScootGuardApp?: { rssi(): string; pairKey?(): string } } }
 const NEAR = [[-55, "就在旁邊"], [-65, "很近"], [-75, "附近"], [-85, "有點遠"]] as const;
 export function nearText(rssi: number): [number, string] {
   const i = NEAR.findIndex(([db]) => rssi >= db);

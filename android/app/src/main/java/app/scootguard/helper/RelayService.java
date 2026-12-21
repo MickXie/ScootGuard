@@ -68,6 +68,7 @@ public class RelayService extends Service {
     // 最近一次聽到車子廣播的訊號強度，給儀表板的「找車」顯示遠近（MainActivity 的 ScootGuardApp.rssi()）
     static volatile int lastRssi = 0;
     static volatile long lastRssiAt = 0;
+    static volatile BluetoothDevice lastDevice = null;     // 最近聽到的車子，App 幫忙發起手機鑰匙配對用
     private static final String TAG = "ScootGuard";
     static final UUID SVC = UUID.fromString("6e7a0001-5c6f-4f4e-9a1b-53636f6f7447");
     static final UUID UP = UUID.fromString("6e7a0002-5c6f-4f4e-9a1b-53636f6f7447");
@@ -215,7 +216,7 @@ public class RelayService extends Service {
             byte[] d = rec == null ? null : rec.getManufacturerSpecificData(COMPANY);
             if (d == null || d.length != BEACON_LEN || d[0] != 2) return;
             long now = System.currentTimeMillis();
-            lastRssi = r.getRssi(); lastRssiAt = now;
+            lastRssi = r.getRssi(); lastRssiAt = now; lastDevice = r.getDevice();
             // 同一則廣播 30 秒內只送一次；車子狀態變了（內容不同）就馬上送
             if (Arrays.equals(d, lastBeacon) && now - lastBeaconPost < 30000) return;
             lastBeacon = d; lastBeaconPost = now; seen++;

@@ -59,6 +59,17 @@ public class MainActivity extends Activity {
                 long at = RelayService.lastRssiAt;
                 return at == 0 ? "null" : "{\"rssi\":" + RelayService.lastRssi + ",\"age_ms\":" + (System.currentTimeMillis() - at) + "}";
             }
+            // 手機鑰匙配對：新版 Android 從「設定 → 藍牙」點 ScootGuard 會說「需要應用程式才能使用這個裝置」，
+            // 改由 App 對最近聽到的車子發起配對，系統會跳出正常的配對視窗。車子要先在配對模式（網頁按「配對手機」）。
+            @JavascriptInterface
+            public String pairKey() {
+                android.bluetooth.BluetoothDevice d = RelayService.lastDevice;
+                if (d == null || System.currentTimeMillis() - RelayService.lastRssiAt > 60000) return "no_device";
+                try {
+                    if (d.getBondState() == android.bluetooth.BluetoothDevice.BOND_BONDED) return "bonded";
+                    return d.createBond() ? "started" : "failed";
+                } catch (SecurityException e) { return "no_permission"; }
+            }
         }, "ScootGuardApp");
         web.setWebViewClient(new WebViewClient() {
             @Override
