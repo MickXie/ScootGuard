@@ -28,17 +28,17 @@
 
 ### 喇叭
 
-現況：重插線後有聲音，但不清楚，有明顯「電子聲」。放慢、少壓縮的版本好一點。目前韌體裡還是原本的美佳語音。
+現況：重插線後有聲音，但不清楚，有明顯「電子聲」。放慢、少壓縮的版本好一點。使用者在電腦上試聽後選了 `melo`，專案裡的語音已換成它並編譯成功，但**還沒燒進板子、沒在板子上聽過**；接上板子後執行 `./flash.sh && ./test.sh f`。
 
 1. **先分辨是電路還是語音**：聽兩句話中間安靜的時候。
    - 有滋滋聲：電路雜音。拔掉 USB，在擴大機 VIN 和 GND 之間並聯 10 µF 以上電解電容（長腳接 VIN，不能反接）和 0.1 µF 陶瓷電容，盡量靠近擴大機。
    - 很安靜：語音的問題，換語音（下一步）。
-2. **換語音**：`voice_src/candidates/` 有三組已產生的自然語音（`kokoro_female`、`kokoro_male`、`melo`）。先在電腦上聽 `warn1.wav` 挑一組，再執行：
+2. **想換別組**：`voice_src/candidates/` 有三組已產生的自然語音（`kokoro_female`、`kokoro_male`、`melo`）。先在電腦上聽 `warn1.wav` 挑一組，再執行：
    ```bash
    platform/.venv/bin/python voice_src/build_voice.py --from voice_src/candidates/kokoro_female
    ./flash.sh && ./test.sh f
    ```
-   三組都還**沒有在板子上聽過**，口音可能偏中國大陸。要還原：不加 `--from` 再跑一次（只有 macOS 可以）或 `git checkout ScootGuard_Node/voice_clips.h voice_src`。
+   口音可能偏中國大陸。要換回原本的美佳：不加 `--from` 再跑一次（只有 macOS 可以）。
 3. **自己錄音最自然**：把 `voice_src/lines.tsv` 的 6 句各錄成一個 16-bit WAV，檔名用第一欄（`armed.wav`…），放在同一個資料夾，用 `--from` 指定。手機的 m4a 可以轉：`afconvert -f WAVE -d LEI16 in.m4a warn1.wav`。注意這個 repo 是公開的。
 4. **加外殼**：喇叭貼緊紙杯或小盒子的開口，邊緣封起來。裸露的小喇叭聲音會又小又薄。
 5. **又沒聲音了**：是接線。序列埠輸入 `v`，擴大機 SD 腳正常約 2.2 V；沒聲音時是 1.6 V，線沒接是 3.2 V。已用舊版韌體（`aec6e94`）證明過不是程式的問題。
