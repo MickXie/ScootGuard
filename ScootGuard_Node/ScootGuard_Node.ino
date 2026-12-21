@@ -346,6 +346,8 @@ void raiseEvent(const char *type, int level, float durS, int bursts) {
                ",\"tilt_deg\":" + String(tilt, 0) + "," + gpsJson() + ",\"seq\":" + seq +
                ",\"uptime_s\":" + (millis() / 1000) + "}";
   Serial.printf("[事件 #%lu] %s\n", (unsigned long)seq, con.c_str());
+  // 先交給手機（實驗）：net 0 表示板子現在沒網路，手機的轉送網頁才會代轉 Telegram
+  phone.relay(con.substring(0, con.length() - 1) + ",\"net\":" + (online() ? 1 : 0) + "}");
 
   bool isAlarm = level >= 2;
   bool canSpeak = !wifiConfigured || online() || !QUIET_WHEN_OFFLINE;
