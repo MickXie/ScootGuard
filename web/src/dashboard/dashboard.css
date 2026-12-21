@@ -561,3 +561,6 @@ h1, h2, h3, h4 { letter-spacing: 0; }
 .install li { display: grid; gap: 2px; justify-items: start; } .install small { color: var(--muted); font-size: .8rem; }
 
 .cm-old { margin: 8px 0 0; }
+
+/* 展示模式：只在最上面一行小字說明含示範資料 */
+.demo-line { margin: 0 0 10px; font-size: .78rem; color: var(--muted); }

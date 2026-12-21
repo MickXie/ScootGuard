@@ -70,7 +70,7 @@ export function App() {
           <div className="tl"><h1>{PAGES[page][0]}</h1><p className="sub">{PAGES[page][1]}</p></div>
           <a className={`livechip${st?.online ? " on" : ""}${v.cls === "alarm" ? " alarm" : ""}`} href="#/live"><i /><span>{v.sign}</span></a>
         </div></header>
-        <main className="content"><InstallBanner st={st} /><section key={page} className="page enter" data-page={page}>
+        <main className="content">{(log?.track_demo || log?.events.some((e) => e.demo)) && <p className="demo-line">含示範資料（地圖路線與部分事件），實測結果見報告</p>}<InstallBanner st={st} /><section key={page} className="page enter" data-page={page}>
           {page === "overview" && <Overview st={st} log={log} reload={reload} />}
           {page === "live" && <LivePage st={st} log={log} reload={reload} />}
           {page === "alerts" && <AlertsPage log={log} reload={reload} />}

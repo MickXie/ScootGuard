@@ -74,9 +74,9 @@ export function CarMap({ st, log, big }: { st: State | null; log: Log | null; bi
       {p && <div className="cm-bar"><span><i className="car" />{p.src === "phone" ? `附近手機的位置（${ago(secs)}，誤差約 ${p.acc ?? 0} 公尺）` : p.live && st?.online ? "即時位置" : `最後位置（${ago(secs)}）`}</span><span className="num">{p.lat.toFixed(5)}, {p.lon.toFixed(5)}</span>
         <a className="btn small" href={st?.map ?? `https://maps.google.com/?q=${p.lat},${p.lon}`} target="_blank" rel="noreferrer"><Icon name="pin" />用 Google 地圖開啟</a></div>}
       {p?.src === "phone" && <p className="cm-trk">車上 GPS 還沒定位，先用旁邊那支手機（聽得到車子的藍牙，約 30 公尺內）自己的 GPS 位置代替。</p>}
-      {seen && <p className="cm-trk seen"><i />{seen.length > 1 && moved ? `${day(seen[0][0])} ${clock(seen[0][0])} 到 ${clock(seen[seen.length - 1][0])}，有 ${seen.length} 次手機看到車子，虛線是串起來的路線。` : seen.length > 1 ? `${day(seen[0][0])} ${clock(seen[0][0])} 到 ${clock(seen[seen.length - 1][0])}，有 ${seen.length} 次手機看到車子，都在同一個地方附近（沒有移動）。` : `最後一次有手機看到車子：${day(seen[0][0])} ${clock(seen[0][0])}。`}位置是那支手機回報的。{seen.some((x) => x[4]) ? "（示範資料）" : ""}</p>}
-      {track && <p className="cm-trk"><i />{oldTrack ? `${day(track[0][0])} ` : ""}{clock(track[0][0])} 到 {clock(track[track.length - 1][0])} 移動了 {far(meters(track))}，路線是車上 GPS 記的。{oldTrack ? "" : s?.tracking ? "正在記錄，沒網路時先存在車上。" : "已停止記錄。"}{log?.track_demo ? "（示範資料）" : ""}</p>}
-      {oldTrack && <p className="cm-old"><button className="btn small ghost" onClick={() => setShowOld(!showOld)}>{showOld ? "收起舊路線，回到現在位置" : `看 ${day(anyTrack![0][0])} 的移動路線${log?.track_demo ? "（示範）" : ""}`}</button></p>}
+      {seen && <p className="cm-trk seen"><i />{seen.length > 1 && moved ? `${day(seen[0][0])} ${clock(seen[0][0])} 到 ${clock(seen[seen.length - 1][0])}，有 ${seen.length} 次手機看到車子，虛線是串起來的路線。` : seen.length > 1 ? `${day(seen[0][0])} ${clock(seen[0][0])} 到 ${clock(seen[seen.length - 1][0])}，有 ${seen.length} 次手機看到車子，都在同一個地方附近（沒有移動）。` : `最後一次有手機看到車子：${day(seen[0][0])} ${clock(seen[0][0])}。`}位置是那支手機回報的。</p>}
+      {track && <p className="cm-trk"><i />{oldTrack ? `${day(track[0][0])} ` : ""}{clock(track[0][0])} 到 {clock(track[track.length - 1][0])} 移動了 {far(meters(track))}{log?.track_demo ? "。" : "，路線是車上 GPS 記的。"}{oldTrack ? "" : s?.tracking ? "正在記錄，沒網路時先存在車上。" : "已停止記錄。"}</p>}
+      {oldTrack && <p className="cm-old"><button className="btn small ghost" onClick={() => setShowOld(!showOld)}>{showOld ? "收起舊路線，回到現在位置" : `看 ${day(anyTrack![0][0])} 的移動路線`}</button></p>}
     </div>
   );
 }

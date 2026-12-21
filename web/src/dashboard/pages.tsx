@@ -65,7 +65,7 @@ export function Overview({ st, log, reload }: { st: State | null; log: Log | nul
       <div className="g2e">
         <Card icon="bell" title="最近的警報" right={<a href="#/alerts">全部警報</a>}>
           {!log ? <div className="skel"><i /><i /></div> : log.events.length ? <ul className="mini-alerts">{log.events.slice(0, 3).map((e) => (
-            <li key={e.id}><span className={`dot${e.type === "test" ? " t" : ""}`} /><div><b>{stamp(e)}</b>{e.demo && <span className="tag demo">示範</span>}<br /><span>{TYPE[e.type] ?? e.type}・{LEVEL[e.level] ?? ""}</span></div>{e.type !== "test" && <span className={`tag ${e.review}`}>{REV[e.review]}</span>}</li>
+            <li key={e.id}><span className={`dot${e.type === "test" ? " t" : ""}`} /><div><b>{stamp(e)}</b><br /><span>{TYPE[e.type] ?? e.type}・{LEVEL[e.level] ?? ""}</span></div>{e.type !== "test" && <span className={`tag ${e.review}`}>{REV[e.review]}</span>}</li>
           ))}</ul> : <div className="calm"><Icon name="check" />還沒有任何警報。</div>}
         </Card>
         <Card icon="pin" title="位置" right={<a href="#/live">即時監測</a>}><CarMap st={st} log={log} /></Card>
@@ -84,12 +84,11 @@ export function AlertsPage({ log, reload }: { log: Log | null; reload: () => voi
   return (
     <article className="card">
       <div className="card-hd"><h3><span className="ic"><Icon name="bell" /></span>警報紀錄</h3><Pill kind="quiet" dot={false}>共 {evs.length} 筆・{pend} 筆還沒回報</Pill></div>
-      {evs.some((e) => e.demo) && <p className="desc demo-note">標「示範」的是模擬兩週使用情形的示範資料，用來展示統計和問 AI；其他是車子真的送來的。</p>}
       {err && <p className="msg err" role="alert">{err}</p>}
       {tip && <p className="msg ok" role="status">{tip}</p>}
       <ol className="log">{evs.map((e) => (
         <li key={e.id} className={e.type === "test" ? "test" : `lv${e.level}`}>
-          <div className="log-t"><b className="num">{stamp(e)}</b><span>{LEVEL[e.level] ?? `等級 ${e.level}`}</span>{e.demo && <span className="tag demo">示範</span>}</div>
+          <div className="log-t"><b className="num">{stamp(e)}</b><span>{LEVEL[e.level] ?? `等級 ${e.level}`}</span></div>
           <div className="log-b">
             <h4>{TYPE[e.type] ?? e.type}{e.alert?.risk && e.type !== "test" && <span className={`risk r${e.alert.risk}`} title={e.alert.why?.join("、")}>風險{e.alert.risk}</span>}<small>{detail(e)}</small></h4>
             {e.alert ? <p>{e.alert.text}<em>{e.alert.by === "llm" ? `${e.alert.ai ?? "Claude"} 撰寫` : "系統範本"}・{e.alert.notified ? "已送到 Telegram" : "只顯示在這裡"}</em></p>
@@ -120,7 +119,7 @@ export function WeekPage({ log }: { log: Log | null }) {
   return (
     <>
       <div className="weekstats">
-        <Kpi label="警報" val={all.length} unit="次" sub={all.some((e) => e.demo) ? "這 7 天合計，不含測試，含示範資料" : "這 7 天合計，不含測試"} warn={all.length > 0} />
+        <Kpi label="警報" val={all.length} unit="次" sub="這 7 天合計，不含測試" warn={all.length > 0} />
         <Kpi label="再犯以上" val={all.filter((e) => e.level >= 3).length} unit="次" sub="2 分鐘內又有人動車" />
         <Kpi label="夜間" val={all.filter((e) => isNight(when(e).getHours())).length} unit="次" sub="22:00 到 6:00" />
         <Kpi label="有連線的時段" val={rows.reduce((a, r) => a + r.up.size, 0)} unit="小時" sub="有收到車子回報的小時數" />
@@ -378,7 +377,7 @@ export function SystemPage({ st, log, big, setBig }: { st: State | null; log: Lo
         <p>2 分鐘內再犯，語音會換成更強的一句，最多三級。上鎖後 GPS 顯示車子離開超過 100 公尺，也會警報。</p>
         <p>標記 2 次搖晃誤報，靈敏度會自動調低一級。22:00 到 6:00 音量最多到「中」。</p></div></div>
       <div className="set-row about"><div><h3>資料</h3></div><div>
-        {demo ? <p>現在載入了 <b>{demo} 筆示範資料</b>（模擬過去兩週停在學校和市區的情形），在列表裡標「示範」，用來展示一週統計、移動軌跡和問 AI。清掉：在電腦執行 <code>platform/.venv/bin/python tools/demo_data.py clear</code>。其他紀錄都來自車上的節點。</p>
+        {demo ? <p>現在載入了 <b>{demo} 筆示範資料</b>（模擬過去兩週白天停在海大、晚上停在住處的情形，和一次被移動的路線），用來展示一週統計、移動軌跡和問 AI。畫面最上面會顯示「含示範資料」。清掉：在電腦執行 <code>platform/.venv/bin/python tools/demo_data.py clear</code>。其他紀錄都來自車上的節點。</p>
           : <p>這裡的狀態和紀錄都來自車上的節點，沒有模擬資料。</p>}
         <p>從網頁觸發的測試警報會標成「測試」，不算進統計。</p>
         <p>紀錄存在這台電腦。產生通知和回答問題時，事件內容會送給你設定的 AI（{st?.llm ?? "還沒設定"}），不包含座標。</p></div></div>
