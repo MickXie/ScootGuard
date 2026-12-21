@@ -9,3 +9,10 @@
 // macOS 查詢：ipconfig getifaddr en0
 #define CSE_HOST "192.168.1.100"
 #define CSE_PORT 8080
+
+// 選填：電腦名稱（macOS 查詢：scutil --get LocalHostName）。換場地、IP 變了也能自動找到平台
+#define CSE_MDNS ""
+
+// 選填：第二組 Wi-Fi（例如教室），第一組連不上會自動改用這組
+#define WIFI_SSID2 ""
+#define WIFI_PASS2 ""

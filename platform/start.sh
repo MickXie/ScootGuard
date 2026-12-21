@@ -2,6 +2,10 @@
 # 一鍵啟動 ScootGuard 平台：oneM2M IN-CSE（ACME）＋ 警報服務
 # 用法：在終端機執行  ./start.sh   （按 Ctrl+C 全部停止）
 cd "$(dirname "$0")"
+if [ ! -f ../web/dist/app.html ] && command -v npm >/dev/null; then
+  echo "第一次執行：建置網頁…"
+  (cd ../web && npm install --no-fund --no-audit && npm run build) || echo "網頁建置失敗，平台照常啟動"
+fi
 .venv/bin/acmecse --config acme.ini --headless --http --no-mqtt --no-coap --no-ws --log-level warn &
 CSE_PID=$!
 trap "kill $CSE_PID 2>/dev/null" EXIT

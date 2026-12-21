@@ -1,0 +1,223 @@
+"""ScootGuard 網頁後端：提供產品首頁、儀表板和 /api
+
+資料全部來自 oneM2M IN-CSE（節點的 status）和警報服務的事件紀錄，沒有假資料。
+只接受本機連線；網頁下的指令會寫進 oneM2M 的 commands container，由節點自己來拿。
+"""
+
+import json
+import mimetypes
+import threading
+import time
+from collections import deque
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import requests
+
+HERE = Path(__file__).parent
+DIST = HERE.parent / "web" / "dist"
+PORT = 8088
+OFFLINE_AFTER = 12          # 節點每 2 秒回報，12 秒沒消息就當作離線
+COMMANDS = {"find", "arm", "disarm", "test", "pair", "unpair", "auto_on", "auto_off"} | {f"{k}_{i}" for k in ("sens", "vol") for i in range(3)}
+INTERNAL = {"night_0", "night_1"}      # 只有後端自己能下，網頁不能
+ALERTS, REVIEWS, UPTIME = HERE / "alerts.json", HERE / "reviews.json", HERE / "uptime.json"
+TUNED = HERE / "tuned.json"
+
+svc = None                  # alert_service 模組，由 start() 傳入
+lock = threading.Lock()
+node: dict = {"ri": None, "seen": 0.0, "status": None, "cse": False}
+trace: deque = deque(maxlen=240)   # (時間, 0.5 秒內的最大搖晃幅度 g, 傾斜角)
+
+
+def load(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def store(path: Path, key: str, value) -> None:
+    with lock:
+        d = load(path)
+        d[key] = value
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+
+
+def event_id(ev: dict) -> str:
+    return ev.get("id") or f"{ev.get('received_at', '')}#{ev.get('seq', '')}"
+
+
+def record_alert(ev: dict, text: str, by: str, notified: bool, risk: str, why: list[str]) -> None:
+    store(ALERTS, event_id(ev), {"text": text, "by": by, "notified": notified, "risk": risk, "why": why})
+
+
+def tune_from_reviews() -> str | None:
+    """每累積 2 筆搖晃誤報，就把靈敏度調低一級；用過的不重複算。"""
+    if not is_online() or not (node["status"] or {}).get("sens"):
+        return None                               # 離線，或已經是最低
+    kinds = {event_id(e): e.get("type") for e in svc.recent_events(500)}
+    used = load(TUNED)
+    fresh = [i for i, s in load(REVIEWS).items() if s == "false_alarm" and kinds.get(i) == "vibration" and i not in used]
+    if len(fresh) < 2:
+        return None
+    to = node["status"]["sens"] - 1
+    if send_command(f"sens_{to}")[0] != 200:
+        return None
+    for i in fresh:
+        store(TUNED, i, True)
+    return ["低", "中", "高"][to]
+
+
+def night_loop() -> None:
+    """22:00 到 6:00 告訴車子現在是夜間，音量最多到「中」；車子重開機後會重新通知。"""
+    while True:
+        h = datetime.now().hour
+        want = h >= 22 or h < 6
+        try:
+            if is_online() and node["status"].get("night", want) != want:
+                send_command(f"night_{int(want)}")
+        except requests.RequestException:
+            pass
+        time.sleep(20)
+
+
+# ---------------- 讀節點狀態 ----------------
+def poll_loop() -> None:
+    hour_done = None
+    while True:
+        try:
+            r = svc.m2m("GET", f"/cse-in/{svc.NODE}/status/la")
+            node["cse"] = True
+            cin = r.json().get("m2m:cin") if r.ok else None
+            if cin and cin["ri"] != node["ri"]:
+                made = datetime.strptime(cin["ct"].split(",")[0], "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc).timestamp()
+                st = json.loads(cin["con"])
+                now = time.time()
+                # 服務剛啟動時讀到的可能是很久以前的狀態，用建立時間判斷
+                node.update(ri=cin["ri"], seen=min(now, made + 1), status=st)
+                if now - made < OFFLINE_AFTER:
+                    mot = st.get("mot") or []
+                    for i, v in enumerate(mot):
+                        trace.append((now - (len(mot) - 1 - i) * 0.5, v, st.get("tilt_deg", -1)))
+                    d = datetime.now()
+                    if (d.date(), d.hour) != hour_done:
+                        hour_done = (d.date(), d.hour)
+                        day = d.strftime("%Y-%m-%d")
+                        store(UPTIME, day, sorted(set(load(UPTIME).get(day, [])) | {d.hour}))
+        except requests.RequestException:
+            node["cse"] = False
+        except (KeyError, ValueError):
+            pass
+        time.sleep(1)
+
+
+def is_online() -> bool:
+    return node["cse"] and node["status"] is not None and time.time() - node["seen"] < OFFLINE_AFTER
+
+
+def state() -> dict:
+    now, st = time.time(), node["status"]
+    return {
+        "platform": node["cse"], "online": is_online(),
+        "age_s": round(now - node["seen"], 1) if st else None,
+        "status": st, "map": svc.map_link(st),
+        "trace": [[round(t - now, 2), v, tilt] for t, v, tilt in list(trace) if now - t < 60],
+        "llm": "Claude API" if svc.llm else "Claude Code" if Path(svc.CLAUDE_CLI).exists() else None,
+        "llm_ok": svc.llm_ok,
+        "telegram": bool(svc.TG_TOKEN and svc.tg_chat_id),
+    }
+
+
+def events() -> dict:
+    alerts, reviews = load(ALERTS), load(REVIEWS)
+    out = []
+    for ev in svc.recent_events(500):
+        i = event_id(ev)
+        out.append({**ev, "id": i, "map": svc.map_link(ev), "alert": alerts.get(i), "review": reviews.get(i, "pending")})
+    return {"events": out[::-1], "uptime": load(UPTIME)}
+
+
+def send_command(cmd: str) -> tuple[int, dict]:
+    if cmd not in COMMANDS | INTERNAL:
+        return 400, {"error": "不認得的指令"}
+    if not is_online():
+        return 409, {"error": "車子現在沒有連線，指令送不到"}
+    cid = str(time.time_ns() // 1_000_000)
+    r = svc.m2m("POST", f"/cse-in/{svc.NODE}/commands", 4, {"m2m:cin": {"con": f"{cmd} {cid}"}})
+    return (200, {"id": cid}) if r.ok else (502, {"error": f"平台沒有收下指令（{r.status_code}）"})
+
+
+class Web(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def local(self) -> bool:
+        """擋掉別的網站借瀏覽器打進來的請求。"""
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+        origin = self.headers.get("Origin")
+        return host in ("127.0.0.1", "localhost") and origin in (None, f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}")
+
+    def reply(self, code: int, body: bytes, ctype: str, cache: str = "no-store") -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def js(self, obj, code: int = 200) -> None:
+        self.reply(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+    def do_GET(self):
+        if not self.local():
+            return self.js({"error": "只接受本機連線"}, 403)
+        path = self.path.split("?")[0]
+        if path == "/api/state":
+            return self.js(state())
+        if path == "/api/events":
+            return self.js(events())
+        name = {"/": "index.html", "/app": "app.html", "/app/": "app.html"}.get(path, path.lstrip("/"))
+        f = (DIST / name).resolve()
+        if not f.is_relative_to(DIST.resolve()) or not f.is_file():
+            return self.reply(404, "找不到這個頁面。網頁還沒建置的話，請在 web/ 執行 npm install && npm run build".encode(), "text/plain; charset=utf-8")
+        ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+        if ctype.startswith("text/"):
+            ctype += "; charset=utf-8"
+        self.reply(200, f.read_bytes(), ctype, "max-age=31536000, immutable" if "/assets/" in path else "no-cache")
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(min(n, 20000))
+        if not self.local() or not (self.headers.get("Content-Type") or "").startswith("application/json"):
+            return self.js({"error": "只接受本機連線"}, 403)
+        try:
+            b = json.loads(raw or b"{}")
+            if self.path == "/api/command":
+                cmd = str(b.get("cmd"))
+                code, out = send_command(cmd if cmd in COMMANDS else "")
+                return self.js(out, code)
+            if self.path == "/api/review" and b.get("status") in ("confirmed", "false_alarm", "pending"):
+                store(REVIEWS, str(b["id"]), b["status"])
+                return self.js({"ok": True, "tuned": tune_from_reviews()})
+            if self.path == "/api/ask" and str(b.get("q", "")).strip():
+                return self.js(svc.answer(str(b["q"]).strip()[:500]))
+        except requests.RequestException:
+            return self.js({"error": "平台沒有回應"}, 502)
+        except (ValueError, KeyError, AttributeError):
+            pass
+        self.js({"error": "請求內容不正確"}, 400)
+
+    def log_message(self, *args):
+        pass
+
+
+def start(service) -> None:
+    global svc
+    svc = service
+    threading.Thread(target=poll_loop, daemon=True).start()
+    threading.Thread(target=night_loop, daemon=True).start()
+    threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", PORT), Web).serve_forever, daemon=True).start()
+    print(f"[網頁] 首頁 http://127.0.0.1:{PORT}　儀表板 http://127.0.0.1:{PORT}/app")

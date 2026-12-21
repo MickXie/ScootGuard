@@ -8,7 +8,16 @@ platform/.venv/
 platform/data/
 platform/logs/
 platform/events.jsonl
+platform/alerts.json
+platform/reviews.json
+platform/uptime.json
+platform/*.tmp
+
+# 網頁
+web/node_modules/
+web/dist/
 __pycache__/
 
 # 系統檔
 .DS_Store
+platform/tuned.json

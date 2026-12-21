@@ -1,16 +1,20 @@
 // ScootGuard 節點韌體（MVP）
 // 板子：ESP32-S3-N16R8，Arduino ESP32 core 3.x / 4.x
-// 流程：SW-420 偵測震動 → 兩段式判斷 → 播放嚇阻語音 → 送 contentInstance 到 oneM2M IN-CSE
-//       事件和每 60 秒的狀態都附上 GPS 位置（NEO-6M，GPIO 18/17）
-// 序列埠 115200：t = 模擬警報，f = 找車語音，a = 切換上鎖，s = 狀態，g = GPS
+// 流程：上鎖後才偵測 → MPU6050 看搖晃幅度 → 兩段式判斷 → 播放嚇阻語音 → 送 contentInstance 到 oneM2M IN-CSE
+//       每 2 秒回報一次狀態（GPS、傾斜、震動曲線），並讀取網頁下的指令（commands container）
+// 手機當鑰匙：走遠自動上鎖、靠近自動解鎖（phone_key.h）；判斷邏輯在 logic.h
+// 序列埠 115200：t = 模擬警報，f = 找車語音，a = 切換上鎖，p = 配對手機，m = 看搖晃幅度 10 秒，s = 狀態，g = GPS
 
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include <ESPmDNS.h>
 #include <Wire.h>
 #include <ESP_I2S.h>
 #include <math.h>
 #include "secrets.h"
 #include "voice_clips.h"
+#include "logic.h"
+#include "phone_key.h"
 
 // ---- 腳位（和接線圖一致）----
 const int PIN_VIB = 11, PIN_SDA = 8, PIN_SCL = 9;
@@ -19,24 +23,51 @@ const int PIN_LED = 12;
 const int PIN_GPS_RX = 18, PIN_GPS_TX = 17;   // GPS 的 TX 接 GPIO 18、RX 接 GPIO 17
 
 // ---- 判斷參數 ----
-const uint32_t ACTIVE_GAP_MS     = 300;    // 300ms 內有震動算「正在晃」
-const uint32_t SUSTAIN_MS        = 3000;   // 連續晃 3 秒 → 警報
-const int      BURSTS_FOR_ALARM  = 3;      // 30 秒內晃 3 次 → 警報
-const uint32_t BURST_WINDOW_MS   = 30000;
 const uint32_t COOLDOWN_MS       = 2500;   // 播完語音後忽略震動（避免喇叭自己震到感測器）
 const uint32_t ESCALATE_WINDOW_MS = 120000;// 2 分鐘內再犯就換更強的語音
-const float    VOLUME            = 0.45f;  // 3Ω 喇叭不要開太大
-const float    TILT_ALARM_DEG    = 60.0f;
+const float    VOLUMES[3]        = {0.35f, 0.60f, 0.85f};  // 小、中、大；語音檔的峰值已經限制過
+const uint32_t ARM_GRACE_MS      = 5000;   // 上鎖後 5 秒才開始看，讓車主把手拿開
+const float    TILT_ALARM_DEG    = 45.0f;  // 和上鎖當下的姿勢比；側柱立正只差十幾度
 const bool     QUIET_WHEN_OFFLINE = true;  // 設定了 Wi-Fi 但完全沒連線時：只暫存、不發聲
 
 const char *AE_NAME = "ScootGuard-Node-01";
 const char *ORIGIN  = "CScootGuardNode01";
 
 I2SClass i2s;
-volatile uint32_t edgeCount = 0, lastEdgeMs = 0;
-void IRAM_ATTR onVib() { edgeCount++; lastEdgeMs = millis(); }
+volatile uint32_t lastEdgeMs = 0;   // SW-420：只在 MPU6050 讀不到時備用
+void IRAM_ATTR onVib() { lastEdgeMs = millis(); }
 
-bool armed = true;
+// 第二組 Wi-Fi 和平台電腦名稱都是選填（寫在 secrets.h）：換場地不用重新燒錄
+#ifndef WIFI_SSID2
+#define WIFI_SSID2 ""
+#define WIFI_PASS2 ""
+#endif
+#ifndef CSE_MDNS
+#define CSE_MDNS ""
+#endif
+String cseHost = CSE_HOST;         // 連不到時會用 CSE_MDNS 重新找
+int cseFails = 0;                  // 連續失敗次數，3 次就當作平台離線
+String lastCmd = "";               // 最後執行的指令編號，回報給網頁確認
+bool cmdPrimed = false;            // 開機後先記住舊指令，不重複執行
+float motBuf[8]; int motN = 0;     // 每 0.5 秒的最大搖晃幅度（g）
+
+Preferences prefs;                 // 斷電後記得上鎖狀態和設定
+PhoneKey phone;
+AutoLock autoLock;
+ShakeDetector shake;
+MoveGuard moveGuard;
+bool night = false;                // 夜間（平台依時間通知）：音量最多到「中」
+bool armed = false, autoOn = true;
+int sens = 1, vol = 2;
+const char *lockBy = "boot";       // 最後一次上鎖／解鎖是誰做的：manual、phone、boot
+uint32_t armedAt = 0;
+
+// 感測工作每 10ms 讀一次 MPU6050，不會被網路或語音卡住；主迴圈只讀結果
+volatile float nowX = 0, nowY = 0, nowZ = 1, motPeak = 0;
+volatile uint32_t lastMoveMs = 0;
+volatile int shakeResult = SHAKE_NONE;
+volatile float shakeSecs = 0;
+volatile bool speaking = false, shakeReset = false;
 bool wifiConfigured = false, cseReady = false, mpuOk = false;
 float baseX = 0, baseY = 0, baseZ = 1;
 uint32_t seq = 0, ignoreUntil = 0, lastAlarmMs = 0;
@@ -49,16 +80,19 @@ int qn = 0;
 // ---------- 語音 ----------
 void playClip(const int16_t *clip, size_t n) {
   static int16_t buf[256];
+  speaking = true;
+  const float g = VOLUMES[night ? min(vol, 1) : vol];
   digitalWrite(PIN_AMP_SD, HIGH);
   size_t k = 0;
   for (size_t i = 0; i < n; i++) {
-    buf[k++] = (int16_t)(clip[i] * VOLUME);
+    buf[k++] = (int16_t)(clip[i] * g);
     if (k == 256) { i2s.write((uint8_t *)buf, sizeof(buf)); k = 0; }
   }
   if (k) i2s.write((uint8_t *)buf, k * sizeof(int16_t));
   memset(buf, 0, sizeof(buf));
   i2s.write((uint8_t *)buf, sizeof(buf));  // 補一段靜音，避免尾音爆音
   ignoreUntil = millis() + COOLDOWN_MS;
+  speaking = false;
 }
 #define PLAY(name) playClip(name, sizeof(name) / sizeof(name[0]))
 
@@ -74,12 +108,41 @@ bool readAccel(float &ax, float &ay, float &az) {
   return true;
 }
 float tiltDeg() {
-  float ax, ay, az;
-  if (!mpuOk || !readAccel(ax, ay, az)) return -1;
+  if (!mpuOk) return -1;
+  float ax = nowX, ay = nowY, az = nowZ;
   float dot = ax * baseX + ay * baseY + az * baseZ;
   float m = sqrtf(ax * ax + ay * ay + az * az) * sqrtf(baseX * baseX + baseY * baseY + baseZ * baseZ);
   if (m < 0.01f) return -1;
   return acosf(constrain(dot / m, -1.0f, 1.0f)) * 180.0f / PI;
+}
+
+// 現在的姿勢當作基準。側柱、中柱、斜坡都可以，所以每次上鎖都重設
+void setBase() { baseX = nowX; baseY = nowY; baseZ = nowZ; }
+
+// 每 10ms 一次：慢的平均是「姿勢」，和它的差就是「搖晃」（單位 g）
+void motionTask(void *) {
+  float x, y, z, mx = baseX, my = baseY, mz = baseZ;
+  TickType_t tick = xTaskGetTickCount();
+  for (;;) {
+    vTaskDelayUntil(&tick, pdMS_TO_TICKS(10));
+    uint32_t now = millis();
+    float dev = 0;
+    if (mpuOk) {
+      if (!readAccel(x, y, z)) continue;
+      const float slow = 0.01f, quick = 0.1f;       // 時間常數約 1 秒、0.1 秒
+      mx += (x - mx) * slow; my += (y - my) * slow; mz += (z - mz) * slow;
+      nowX += (x - nowX) * quick; nowY += (y - nowY) * quick; nowZ += (z - nowZ) * quick;
+      dev = sqrtf((x - mx) * (x - mx) + (y - my) * (y - my) + (z - mz) * (z - mz));
+    } else if (lastEdgeMs && now - lastEdgeMs < 100) dev = 1;
+    if (speaking || (int32_t)(now - ignoreUntil) < 0) { shake.reset(); continue; }   // 喇叭自己的震動不算
+    if (dev > motPeak) motPeak = dev;
+    if (dev > 0.06f) lastMoveMs = now;
+    if (shakeReset) { shake.reset(); shakeReset = false; }
+    shake.threshold = SENS_G[sens];
+    if (!armed || now - armedAt < ARM_GRACE_MS) { shake.reset(); continue; }
+    int res = shake.update(now, dev);
+    if (res && shakeResult < res) { shakeSecs = shake.seconds(); shakeResult = res; }
+  }
 }
 
 // ---------- GPS（NEO-6M，9600 baud，NMEA）----------
@@ -158,8 +221,9 @@ String gpsJson() {
 int m2mPost(const String &path, int ty, const String &body) {
   if (WiFi.status() != WL_CONNECTED) return -1;
   HTTPClient http;
+  http.setConnectTimeout(1200);
   http.setTimeout(3000);
-  http.begin(String("http://") + CSE_HOST + ":" + CSE_PORT + path);
+  http.begin(String("http://") + cseHost + ":" + CSE_PORT + path);
   http.addHeader("X-M2M-Origin", ORIGIN);
   http.addHeader("X-M2M-RI", String("req") + millis());
   http.addHeader("X-M2M-RVI", "3");
@@ -167,14 +231,62 @@ int m2mPost(const String &path, int ty, const String &body) {
   http.addHeader("Content-Type", String("application/json;ty=") + ty);
   int code = http.POST(body);
   http.end();
+  noteResult(code);
   return code;
 }
 
+// 連續 3 次連不到就標成離線，讓主迴圈重新找平台
+void noteResult(int code) {
+  if (code > 0) { cseFails = 0; return; }
+  if (++cseFails >= 3 && cseReady) { cseReady = false; Serial.println("平台連不到，稍後重新尋找"); }
+}
+
+// 讀 container 最新一筆的 con；沒有資料回傳 404
+int m2mLatest(const char *container, String &con) {
+  HTTPClient http;
+  http.setConnectTimeout(1200);
+  http.setTimeout(3000);
+  http.begin(String("http://") + cseHost + ":" + CSE_PORT + "/cse-in/" + AE_NAME + "/" + container + "/la");
+  http.addHeader("X-M2M-Origin", ORIGIN);
+  http.addHeader("X-M2M-RI", String("get") + millis());
+  http.addHeader("X-M2M-RVI", "3");
+  http.addHeader("Accept", "application/json");
+  int code = http.GET();
+  if (code == 200) {
+    String b = http.getString();
+    int k = b.indexOf("\"con\"");
+    int q1 = k < 0 ? -1 : b.indexOf('"', b.indexOf(':', k));
+    int q2 = q1 < 0 ? -1 : b.indexOf('"', q1 + 1);
+    con = q2 > 0 ? b.substring(q1 + 1, q2) : "";
+  }
+  http.end();
+  noteResult(code);
+  return code;
+}
+
+// 先試目前的 IP，不通就用電腦名稱（mDNS）找新的 IP
+bool findCse() {
+  WiFiClient c;
+  if (c.connect(cseHost.c_str(), CSE_PORT, 1000)) { c.stop(); return true; }
+  if (strlen(CSE_MDNS) == 0) return false;
+  static bool started = false;
+  if (!started) started = MDNS.begin("scootguard");
+  IPAddress ip = MDNS.queryHost(CSE_MDNS, 2000);
+  if (ip == IPAddress()) return false;
+  cseHost = ip.toString();
+  Serial.printf("用電腦名稱找到平台：%s\n", cseHost.c_str());
+  return true;
+}
+
 bool setupCse() {
+  if (!findCse()) { Serial.println("找不到平台：電腦有執行 platform/start.sh 嗎？"); return false; }
+  cseFails = 0;
   String ae = String("{\"m2m:ae\":{\"rn\":\"") + AE_NAME + "\",\"api\":\"Nscootguard\",\"rr\":true,\"srv\":[\"3\"]}}";
   int c1 = m2mPost("/cse-in", 2, ae);
   int c2 = m2mPost(String("/cse-in/") + AE_NAME, 3, "{\"m2m:cnt\":{\"rn\":\"events\"}}");
-  int c3 = m2mPost(String("/cse-in/") + AE_NAME, 3, "{\"m2m:cnt\":{\"rn\":\"status\"}}");
+  int c3 = m2mPost(String("/cse-in/") + AE_NAME, 3, "{\"m2m:cnt\":{\"rn\":\"status\",\"mni\":300}}");
+  m2mPost(String("/cse-in/") + AE_NAME, 3, "{\"m2m:cnt\":{\"rn\":\"commands\",\"mni\":50}}");
+  m2mPost(String("/cse-in/") + AE_NAME, 3, "{\"m2m:cnt\":{\"rn\":\"location\",\"mni\":500}}");
   Serial.printf("oneM2M 註冊：AE %d、events %d、status %d（201 = 新建，403/409 = 已存在）\n", c1, c2, c3);
   return c2 == 201 || c2 == 409;  // AE 已註冊時會回 403，只要 events container 在就能用
 }
@@ -188,16 +300,24 @@ String jsonEscape(const String &s) {
 bool sendCin(const char *container, const String &con) {
   String body = String("{\"m2m:cin\":{\"cnf\":\"application/json:0\",\"con\":\"") + jsonEscape(con) + "\"}}";
   int code = m2mPost(String("/cse-in/") + AE_NAME + "/" + container, 4, body);
-  Serial.printf("  → 送到 IN-CSE /%s：HTTP %d\n", container, code);
+  if (strcmp(container, "status") != 0)  // 狀態每 2 秒一筆，不印
+    Serial.printf("  → 送到 IN-CSE /%s：HTTP %d\n", container, code);
   return code == 201;
 }
 bool sendEvent(const String &con) { return sendCin("events", con); }
 
-// 定期狀態（找車用）：每 60 秒一筆，只在有連線時送，不暫存（舊位置沒意義）
+// 定期狀態：每 2 秒一筆，只在有連線時送，不暫存（舊狀態沒意義）
 void sendStatus() {
   if (!online()) return;
+  String mot;
+  for (int i = 0; i < motN; i++) { if (i) mot += ","; mot += String(motBuf[i], 2); }
+  motN = 0;
   String con = String("{\"armed\":") + (armed ? "true" : "false") + "," + gpsJson() +
-               ",\"tilt_deg\":" + String(tiltDeg(), 0) + ",\"queued\":" + qn +
+               ",\"tilt_deg\":" + (mpuOk ? String(tiltDeg(), 0) : String("-1")) + ",\"queued\":" + qn +
+               ",\"rssi\":" + WiFi.RSSI() + ",\"last_cmd\":\"" + lastCmd + "\",\"mot\":[" + mot + "],\"thr\":" + String(SENS_G[sens], 2) +
+               ",\"night\":" + (night ? "true" : "false") + ",\"sens\":" + sens + ",\"vol\":" + vol + ",\"auto\":" + (autoOn ? "true" : "false") + ",\"lock_by\":\"" + lockBy + "\"" +
+               ",\"phone\":\"" + (phone.isPairing() ? "pairing" : !phone.paired() ? "none" : phone.present() ? "near" : "away") + "\"" +
+               ",\"phone_rssi\":" + (phone.present() ? String(phone.rssi(), 0) : String("null")) +
                ",\"uptime_s\":" + (millis() / 1000) + "}";
   sendCin("status", con);
 }
@@ -250,21 +370,108 @@ void triggerAlarm(const char *type, float durS, int bursts) {
   raiseEvent(type, 1 + alarmLevel, durS, bursts);
 }
 
+// ---------- 喇叭自我檢查 ----------
+// 播 300 Hz 純音，用 MPU6050 量板子的震動有沒有變大；喇叭和板子放在同一個桌面或盒子才準
+void setMpuFilter(uint8_t v) { Wire.beginTransmission(0x68); Wire.write(0x1A); Wire.write(v); Wire.endTransmission(); }
+float vibRms(bool tone) {
+  static int16_t buf[128];
+  float x, y, z, sum = 0, sq = 0, ph = 0; int n = 0;
+  uint32_t t0 = millis();
+  while (millis() - t0 < 1500) {
+    for (int i = 0; i < 128; i++) { buf[i] = tone ? (int16_t)(20000 * sinf(ph)) : 0; ph += 2 * PI * 300 / VOICE_RATE; if (ph > 2 * PI) ph -= 2 * PI; }
+    i2s.write((uint8_t *)buf, sizeof(buf));
+    if (millis() - t0 > 200 && readAccel(x, y, z)) { float m = x + y + z; sum += m; sq += m * m; n++; }
+  }
+  return n ? sqrtf(max(0.0f, sq / n - (sum / n) * (sum / n))) * 1000 : -1;
+}
+void speakerTest() {
+  speaking = true; delay(30); setMpuFilter(0); delay(50);
+  // 擴大機的 SD 腳內部有約 100k 下拉：有接到時上拉只會到 2 V 多，線掉了會和空腳一樣接近 3.3 V
+  auto pulled = [](int pin) {
+    pinMode(pin, INPUT); analogReadMilliVolts(pin);          // analogRead 會關掉上拉，所以之後再打開
+    gpio_pullup_en((gpio_num_t)pin); delay(20);
+    int mv = analogReadMilliVolts(pin); gpio_pullup_dis((gpio_num_t)pin); return mv;
+  };
+  int sd = pulled(PIN_AMP_SD), spare = pulled(1);            // GPIO 1 沒接東西，當對照
+  Serial.printf("擴大機 SD 腳 %d mV，空腳對照 %d mV\n", sd, spare);
+  pinMode(PIN_AMP_SD, OUTPUT);
+  i2s.end();
+  for (int p : {PIN_LRC, PIN_BCLK, PIN_DIN, PIN_AMP_SD}) {   // 輸出高、低各讀一次：讀不到就是短路
+    pinMode(p, INPUT | OUTPUT); digitalWrite(p, HIGH); delay(2); int h = digitalRead(p); digitalWrite(p, LOW); delay(2);
+    Serial.printf("  GPIO %d：高 %d、低 %d%s\n", p, h, digitalRead(p), h ? "" : "  ← 可能短路到地");
+  }
+  i2s.setPins(PIN_BCLK, PIN_LRC, PIN_DIN);
+  Serial.printf("  I2S 重新啟動：%s\n", i2s.begin(I2S_MODE_STD, VOICE_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO) ? "成功" : "失敗");
+  digitalWrite(PIN_AMP_SD, LOW);  float off = vibRms(true);     // 擴大機關閉：對照組
+  digitalWrite(PIN_AMP_SD, HIGH); float quiet = vibRms(false), on = vibRms(true), on2 = vibRms(true);
+  int16_t zero[128] = {0}; i2s.write((uint8_t *)zero, sizeof(zero));
+  setMpuFilter(4); ignoreUntil = millis() + COOLDOWN_MS; speaking = false;
+  Serial.printf("喇叭檢查（震動 mg）：擴大機關 %.1f｜開但靜音 %.1f｜播放 %.1f、%.1f\n", off, quiet, on, on2);
+}
+
+// ---------- 上鎖 ----------
+void setLock(bool on, const char *by) {
+  bool changed = armed != on;
+  lockBy = by;
+  if (on) { setBase(); shakeReset = true; shakeResult = SHAKE_NONE; alarmLevel = 0; lastAlarmMs = 0; moveGuard.reset(); }
+  armed = on;
+  if (changed) prefs.putBool("armed", on);
+  Serial.printf("[%s] %s\n", by, on ? "上鎖" : "解鎖");
+  sendStatus();                             // 先回報再開口，網頁不用等語音播完
+  if (on && changed && online()) sendCin("location", String("{\"type\":\"parked\",") + gpsJson() + ",\"by\":\"" + by + "\"}");
+  if (on) PLAY(VOICE_ARMED); else PLAY(VOICE_UNLOCK);
+  armedAt = millis();                       // 語音播完才開始算緩衝時間
+}
+
+// ---------- 網頁指令 ----------
+void findMe() { digitalWrite(PIN_LED, HIGH); PLAY(VOICE_FIND); digitalWrite(PIN_LED, LOW); }
+
+// 指令格式「動作 編號」，例如 "find 1734758123"
+void pollCommands() {
+  if (!online()) return;
+  String con;
+  int code = m2mLatest("commands", con);
+  if (code != 200 && code != 404) return;
+  int sp = con.indexOf(' ');
+  String act = con.substring(0, max(sp, 0)), id = con.substring(sp + 1);
+  if (!cmdPrimed) { cmdPrimed = true; lastCmd = id; return; }
+  if (sp < 1 || id == lastCmd) return;
+  lastCmd = id;
+  Serial.printf("[指令] %s\n", con.c_str());
+  if (act == "find") findMe();
+  else if (act == "arm") setLock(true, "manual");
+  else if (act == "disarm") setLock(false, "manual");
+  else if (act == "pair") phone.openPairing();
+  else if (act == "unpair") { phone.forgetAll(); autoLock.reset(millis()); }
+  else if (act == "auto_on" || act == "auto_off") { autoOn = act == "auto_on"; prefs.putBool("auto", autoOn); }
+  else if (act.startsWith("night_")) night = act.endsWith("1");
+  else if (act.startsWith("sens_")) { sens = constrain(act.substring(5).toInt(), 0, 2); prefs.putInt("sens", sens); }
+  else if (act.startsWith("vol_")) { vol = constrain(act.substring(4).toInt(), 0, 2); prefs.putInt("vol", vol); PLAY(VOICE_FIND); }
+  else if (act == "test") triggerAlarm("test", 0, 0);
+  sendStatus();
+}
+
 // ---------- Wi-Fi ----------
+void beginWifi() {
+  static int idx = -1;
+  const char *ssid[] = {WIFI_SSID, WIFI_SSID2}, *pass[] = {WIFI_PASS, WIFI_PASS2};
+  idx = strlen(WIFI_SSID2) ? (idx + 1) % 2 : 0;
+  WiFi.disconnect();
+  delay(100);
+  WiFi.begin(ssid[idx], pass[idx]);
+  Serial.printf("連線到 Wi-Fi 第 %d 組…\n", idx + 1);
+}
+
 void connectWifi(uint32_t waitMs) {
   if (!wifiConfigured) return;
   if (WiFi.status() != WL_CONNECTED) {
-    static bool begun = false;
-    if (!begun) { WiFi.begin(WIFI_SSID, WIFI_PASS); begun = true; }  // 只呼叫一次，之後讓它自己重連
-    else WiFi.reconnect();
+    beginWifi();
     uint32_t t = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - t < waitMs) delay(200);
+    while (WiFi.status() != WL_CONNECTED && millis() - t < waitMs) delay(100);
   }
-  if (WiFi.status() == WL_CONNECTED) {
+  if (WiFi.status() == WL_CONNECTED && !cseReady) {
     Serial.printf("Wi-Fi 已連線，IP %s\n", WiFi.localIP().toString().c_str());
-    if (!cseReady) cseReady = setupCse();
-  } else {
-    Serial.println("Wi-Fi 連不上，稍後重試");
+    cseReady = setupCse();
   }
 }
 
@@ -279,21 +486,42 @@ void setup() {
 
   Wire.begin(PIN_SDA, PIN_SCL);
   Wire.beginTransmission(0x68); Wire.write(0x6B); Wire.write(0);
-  mpuOk = Wire.endTransmission() == 0 && readAccel(baseX, baseY, baseZ);
+  mpuOk = Wire.endTransmission() == 0;
+  Wire.beginTransmission(0x68); Wire.write(0x1A); Wire.write(4); Wire.endTransmission();  // 21 Hz 低通：濾掉引擎、過車的細碎震動
+  delay(100);
+  mpuOk = mpuOk && readAccel(baseX, baseY, baseZ);
+  nowX = baseX; nowY = baseY; nowZ = baseZ;
   Serial.printf("MPU6050：%s\n", mpuOk ? "正常（傾倒偵測開啟）" : "讀不到（先略過傾倒偵測）");
+
+  prefs.begin("scootguard");
+  armed = prefs.getBool("armed", false);      // 斷電再上電，維持原本的上鎖狀態
+  autoOn = prefs.getBool("auto", true);
+  sens = constrain(prefs.getInt("sens", 1), 0, 2);
+  vol = constrain(prefs.getInt("vol", 2), 0, 2);
+  xTaskCreatePinnedToCore(motionTask, "motion", 4096, nullptr, 3, nullptr, 1);
 
   Serial1.setRxBufferSize(2048);  // 播語音時會卡住幾秒，緩衝區大一點才不會漏掉 NMEA
   Serial1.begin(9600, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
 
   i2s.setPins(PIN_BCLK, PIN_LRC, PIN_DIN);
-  i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
+  bool audioOk = i2s.begin(I2S_MODE_STD, VOICE_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
+  Serial.printf("喇叭輸出：%s，%lu Hz\n", audioOk ? "正常" : "啟動失敗", (unsigned long)VOICE_RATE);
 
   wifiConfigured = strlen(WIFI_SSID) > 0;
-  if (wifiConfigured) { WiFi.mode(WIFI_STA); connectWifi(10000); }
+  if (wifiConfigured) {
+    WiFi.mode(WIFI_STA);
+    connectWifi(8000);
+    if (WiFi.status() != WL_CONNECTED) connectWifi(8000);  // 換第二組再試一次
+  }
   else Serial.println("沒有設定 Wi-Fi：離線展示模式（照樣播語音）");
 
-  PLAY(VOICE_ARMED);
-  Serial.println("防盜已啟動。輸入 t 模擬警報、f 找車語音、a 切換上鎖、s 狀態、g GPS");
+  phone.begin(prefs);
+  Serial.printf("藍牙：%s，%s\n", phone.ok ? "正常" : "啟動失敗", phone.paired() ? "已配對手機" : "還沒配對手機");
+  autoLock.reset(millis());
+
+  if (armed) PLAY(VOICE_ARMED);
+  armedAt = millis();
+  Serial.printf("%s。輸入 a 切換上鎖、p 配對手機、m 看搖晃幅度、t 模擬警報、f 找車語音、s 狀態、g GPS\n", armed ? "已上鎖" : "未上鎖");
 }
 
 void loop() {
@@ -302,14 +530,20 @@ void loop() {
 
   if (Serial.available()) {
     char c = Serial.read();
-    if (c == 't') triggerAlarm("vibration", 3.0f, 3);
-    if (c == 'f') { digitalWrite(PIN_LED, HIGH); PLAY(VOICE_FIND); digitalWrite(PIN_LED, LOW); }
-    if (c == 'a') { armed = !armed; Serial.printf("上鎖：%s\n", armed ? "是" : "否"); if (armed) PLAY(VOICE_ARMED); }
+    if (c == 't') triggerAlarm("test", 0, 0);
+    if (c == 'f') findMe();
+    if (c == 'a') setLock(!armed, "manual");
+    if (c == 'v') { Serial.printf("上次重開機原因代碼 %d（1 上電、3 軟體、4 當機、9 電壓不足）｜開機 %lu 秒\n", (int)esp_reset_reason(), millis() / 1000); speakerTest(); }
+    if (c == 'p') { phone.openPairing(); Serial.println("60 秒內，到手機的「設定 → 藍牙」點 ScootGuard"); }
+    if (c == 'm') {
+      Serial.printf("搖搖看（門檻 %.2f g）：\n", SENS_G[sens]);
+      for (int i = 0; i < 20; i++) { motPeak = 0; delay(500); Serial.printf("  %.2f g%s\n", (float)motPeak, motPeak > SENS_G[sens] ? "  ← 超過門檻" : ""); }
+    }
     if (c == 'h') {  // 最基本的 HTTP 測試：確認連得到 IN-CSE
       WiFiClient cl;
       uint32_t t0 = millis();
-      bool ok = cl.connect(CSE_HOST, CSE_PORT, 3000);
-      Serial.printf("TCP 連線 %s:%d → %s（%lu ms）\n", CSE_HOST, CSE_PORT, ok ? "成功" : "失敗", millis() - t0);
+      bool ok = cl.connect(cseHost.c_str(), CSE_PORT, 3000);
+      Serial.printf("TCP 連線 %s:%d → %s（%lu ms）\n", cseHost.c_str(), CSE_PORT, ok ? "成功" : "失敗", millis() - t0);
       if (ok) {
         cl.print("GET /cse-in HTTP/1.1\r\nHost: cse\r\nX-M2M-Origin: CAdmin\r\nX-M2M-RI: h1\r\nX-M2M-RVI: 3\r\nAccept: application/json\r\nConnection: close\r\n\r\n");
         uint32_t t1 = millis();
@@ -329,6 +563,8 @@ void loop() {
                       WiFi.SSID(i) == WIFI_SSID ? "  ← 就是這個" : "");
       Serial.printf("共 %d 個（ESP32-S3 只看得到 2.4GHz）\n", n);
     }
+    if (c == 's') Serial.printf("手機：%s，連線 %d，訊號 %.0f dBm｜自動上鎖 %d｜靈敏度 %d｜音量 %d｜剩餘記憶體 %lu\n", phone.paired() ? "已配對" : "未配對",
+                                phone.present(), phone.rssi(), autoOn, sens, vol, (unsigned long)ESP.getFreeHeap());
     if (c == 's') Serial.printf("上鎖 %d｜Wi-Fi %d｜IN-CSE %d｜暫存 %d 筆｜傾斜 %.0f 度｜GPS %s，看得到 %d 顆\n",
                                 armed, WiFi.status() == WL_CONNECTED, cseReady, qn, tiltDeg(),
                                 gps.fix ? "已定位" : "未定位", gps.satsView);
@@ -345,38 +581,43 @@ void loop() {
   static uint32_t lastWifiTry = 0;
   if (wifiConfigured && now - lastWifiTry > 15000) {
     lastWifiTry = now;
-    if (WiFi.status() != WL_CONNECTED || !cseReady) connectWifi(3000);
+    if (WiFi.status() != WL_CONNECTED || !cseReady) connectWifi(500);
     flushQueue();
   }
 
-  static uint32_t lastStatus = 0;
-  if (now - lastStatus > 60000) { lastStatus = now; sendStatus(); }
-
-  if (!armed) return;
-  if (now < ignoreUntil) { edgeCount = 0; return; }
-
-  // 兩段式判斷
-  static bool active = false;
-  static uint32_t activeStart = 0;
-  static uint32_t bursts[BURSTS_FOR_ALARM];
-  static int nb = 0;
-  bool shakingNow = edgeCount > 0 && (now - lastEdgeMs) < ACTIVE_GAP_MS;
-
-  if (shakingNow && !active) {            // 新的一次晃動
-    active = true; activeStart = now;
-    int k = 0;
-    for (int i = 0; i < nb; i++) if (now - bursts[i] < BURST_WINDOW_MS) bursts[k++] = bursts[i];
-    nb = k;
-    if (nb < BURSTS_FOR_ALARM) bursts[nb++] = now;
-    if (nb >= BURSTS_FOR_ALARM) { nb = 0; active = false; edgeCount = 0; triggerAlarm("vibration", 0.5f, BURSTS_FOR_ALARM); return; }
-    Serial.printf("輕碰（30 秒內第 %d 次）：只記錄\n", nb);
+  // 手機走遠自動上鎖、靠近自動解鎖
+  static uint32_t lastAuto = 0;
+  phone.poll();
+  if (now - lastAuto >= 200) {
+    lastAuto = now;
+    if (phone.paired()) {
+      LockAction a = autoLock.update(now, phone.present(), phone.rssi(), now - lastMoveMs > 5000);
+      if (autoOn && a == LOCK_ARM && !armed) setLock(true, "phone");
+      if (autoOn && a == LOCK_DISARM && armed) setLock(false, "phone");
+    }
   }
-  if (active && shakingNow && now - activeStart >= SUSTAIN_MS) {
-    active = false; nb = 0; edgeCount = 0;
-    triggerAlarm("vibration", (now - activeStart) / 1000.0f, 1);
-    return;
+
+  // 每 0.5 秒記一次搖晃幅度，每 2 秒回報並讀取網頁指令
+  static uint32_t lastSample = 0, lastStatus = 0;
+  if (now - lastSample >= 500) {
+    lastSample = now;
+    if (motN < 8) motBuf[motN++] = motPeak;
+    motPeak = 0;
   }
-  if (active && !shakingNow) { active = false; edgeCount = 0; }
+  if (now - lastStatus >= 2000) { lastStatus = now; sendStatus(); pollCommands(); now = millis(); }
+
+  now = millis();
+  if (!armed || now - armedAt < ARM_GRACE_MS || (int32_t)(now - ignoreUntil) < 0) { shakeResult = SHAKE_NONE; return; }
+
+  int res = shakeResult;
+  if (res) {
+    float secs = shakeSecs;
+    shakeResult = SHAKE_NONE;
+    if (res == SHAKE_LIGHT) Serial.println("搖了一下：只記錄");
+    else { triggerAlarm("vibration", res == SHAKE_LONG ? 3.0f : secs, res == SHAKE_LONG ? 1 : 3); return; }
+  }
+
+  if (moveGuard.update(now, gps.fix, gps.sats, gps.lat, gps.lon)) { triggerAlarm("moved", 0, 0); return; }
 
   // 傾倒偵測（MPU6050 正常時）
   static uint32_t tiltSince = 0;

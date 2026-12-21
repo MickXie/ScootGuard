@@ -1,0 +1,121 @@
+/* 主題：預設是「湖水」。
+   其他主題只定義 11 個基本色，其餘由 color-mix 推算。 */
+:root, [data-theme] {
+  --surface: #ffffff;  /* 卡片 */
+  --sand-2: color-mix(in srgb, var(--sand) 50%, var(--bg));
+  --sunken: color-mix(in srgb, var(--sand) 60%, var(--bg));  /* 凹下去的底 */
+  --hair: color-mix(in srgb, var(--sand) 95%, var(--ink));  /* 首頁細線 */
+  --hair-soft: color-mix(in srgb, var(--sand) 99%, var(--ink));
+  --line: color-mix(in srgb, var(--sand) 97%, var(--ink));  /* 儀表板細線 */
+  --line-2: color-mix(in srgb, var(--sand) 90%, var(--ink));  /* 按鈕、輸入框外框 */
+  --ink-2: color-mix(in srgb, var(--ink) 78%, var(--bg));  /* 次要文字 */
+  --muted: color-mix(in srgb, var(--ink) 68%, var(--bg));  /* 儀表板小字 */
+  --quiet: color-mix(in srgb, var(--ink) 68%, var(--bg));  /* 首頁小字 */
+  --disabled: color-mix(in srgb, var(--ink) 28%, var(--bg));
+  --brand-2: color-mix(in srgb, var(--brand) 68%, #000);  /* 主色深 */
+  --brand-soft: color-mix(in srgb, var(--brand) 12%, #fff);
+  --ice: color-mix(in srgb, var(--brand) 15%, #fff);
+  --mist: color-mix(in srgb, var(--brand) 8%, #fff);
+  --ring: color-mix(in srgb, var(--brand) 28%, #fff);
+  --ok-soft: color-mix(in srgb, var(--ok) 13%, #fff);
+  --warn: color-mix(in srgb, var(--gold) 55%, var(--ink));  /* 留意的文字；圖形用 --gold */
+  --warn-soft: color-mix(in srgb, var(--gold) 15%, #fff);
+  --warn-line: color-mix(in srgb, var(--gold) 40%, #fff);
+  --alert-soft: color-mix(in srgb, var(--alert) 12%, #fff);
+  --alert-line: color-mix(in srgb, var(--alert) 30%, #fff);
+  --alert-glow: color-mix(in srgb, var(--alert) 70%, #fff);  /* 深色底上的紅 */
+  --alert-glow-2: color-mix(in srgb, var(--alert) 62%, #fff);
+  --alert-bright: color-mix(in srgb, var(--alert) 68%, #fff);
+  --alert-band: color-mix(in srgb, var(--alert) 84%, #fff);
+  --alert-pale: color-mix(in srgb, var(--alert) 28%, #fff);
+  --gold-glow: color-mix(in srgb, var(--gold) 78%, #fff);
+  --idle-2: color-mix(in srgb, var(--idle) 78%, #fff);
+  --idle-soft: color-mix(in srgb, var(--idle) 35%, #fff);
+  --night-000: color-mix(in srgb, var(--night) 60%, #000);
+  --night-00: color-mix(in srgb, var(--night) 70%, #000);
+  --night-0: color-mix(in srgb, var(--night) 85%, #000);
+  --night-1: color-mix(in srgb, var(--night) 97%, var(--glow-2));
+  --night-2: color-mix(in srgb, var(--night) 94%, var(--glow-2));
+  --night-3: color-mix(in srgb, var(--night) 95%, var(--glow-2));
+  --night-4: color-mix(in srgb, var(--night) 89%, var(--glow-2));
+  --night-5: color-mix(in srgb, var(--night) 76%, var(--glow-2));
+  --side-top: color-mix(in srgb, var(--brand) 76%, #000);  /* 側欄漸層上緣 */
+  --tone-ok: color-mix(in srgb, var(--ok) 80%, #fff);  /* 即時大卡的光 */
+  --tone-cal: color-mix(in srgb, var(--brand) 82%, #fff);
+  --tone-alarm: color-mix(in srgb, var(--alert) 85%, #fff);
+  --tint-1: color-mix(in srgb, var(--brand) 8%, #fff);  /* 深色底上的字，1 最亮 */
+  --tint-2: color-mix(in srgb, var(--brand) 14%, #fff);
+  --tint-3: color-mix(in srgb, var(--brand) 18%, #fff);
+  --tint-4: color-mix(in srgb, var(--brand) 22%, #fff);
+  --tint-5: color-mix(in srgb, var(--brand) 29%, #fff);
+  --tint-6: color-mix(in srgb, var(--brand) 30%, #fff);
+  --tint-7: color-mix(in srgb, var(--brand) 31%, #fff);
+  --tint-8: color-mix(in srgb, var(--brand) 40%, #fff);
+  --tint-9: color-mix(in srgb, var(--brand) 44%, #fff);
+  --tint-10: color-mix(in srgb, var(--brand) 50%, #fff);
+  --tile-0: color-mix(in srgb, var(--ink) 5%, var(--bg));  /* 磁磚色階，0 是沒有、5 最多 */
+  --tile-1: color-mix(in srgb, var(--brand) 18%, #fff);
+  --tile-2: color-mix(in srgb, var(--brand) 38%, #fff);
+  --tile-3: color-mix(in srgb, var(--brand) 64%, #fff);
+  --tile-4: color-mix(in srgb, var(--brand) 90%, #fff);
+  --tile-5: var(--brand-2);
+  --shimmer: color-mix(in srgb, var(--surface) 70%, var(--sunken));
+  --s-active: var(--brand); --s-still: var(--ok); --s-lying: var(--gold); --s-unavail: var(--idle);
+  --brand-ink: #ffffff; --deep: var(--brand-2);
+}
+
+/* 湖水：原站的確切色碼 */
+:root:not([data-theme]), [data-theme="lake"] {
+  --bg: #f6f7f4; --sand: #ece7dd; --ink: #13213a; --brand: #1e4d8c; --glow: #7ce0c3; --glow-2: #a9b8ff; --night: #0c1525; --ok: #2f6b57; --gold: #d9932b; --alert: #b8243c; --idle: #8b94a3;
+  --surface: #ffffff; --sand-2: #f3efe7; --sunken: #f0ede6; --hair: #e1dbcf; --hair-soft: #ebe6dc;
+  --line: #e6e1d6; --line-2: #d6cfc1; --ink-2: #44506a; --muted: #6f7a8e; --quiet: #7b8597;
+  --disabled: #bcc3cf; --brand-2: #123563; --brand-soft: #e3ecf7; --ice: #dfe9f5; --mist: #eef3f9;
+  --ring: #c3cddb; --ok-soft: #e2efe9; --warn: #9a5f0c; --warn-soft: #fbf0dd; --warn-line: #efd3a2;
+  --alert-soft: #f8e4e7; --alert-line: #ecbcc5; --alert-glow: #e05a70; --alert-glow-2: #f06e82; --alert-bright: #ef5a70;
+  --alert-band: #d64058; --alert-pale: #ffc1cb; --gold-glow: #e7b45a; --idle-2: #a3abb8; --idle-soft: #d7dbe2;
+  --night-000: #070d18; --night-00: #080f1c; --night-0: #0a1220; --night-1: #0f1a2d; --night-2: #132036;
+  --night-3: #101d33; --night-4: #1d2b45; --night-5: #33415c; --side-top: #14396b; --tone-ok: #2f9e7a;
+  --tone-cal: #3f74c0; --tone-alarm: #d23a52; --tint-1: #e8eef8; --tint-2: #dbe4f2; --tint-3: #d4deec;
+  --tint-4: #c9d4e6; --tint-5: #b9c6da; --tint-6: #b8c6dc; --tint-7: #b5c2d8; --tint-8: #9fb0cb;
+  --tint-9: #93a7c6; --tint-10: #8597b5; --tile-0: #eceee9; --tile-1: #d6e3f1; --tile-2: #a9c3e2;
+  --tile-3: #6c95c8; --tile-4: #2f62a3; --tile-5: #123563; --shimmer: #faf9f6;
+}
+
+/* 其他主題 */
+[data-theme="forest"] { --bg: #f5f7f2; --sand: #e6e8da; --ink: #17281f; --brand: #2f6246; --glow: #b7e07a; --glow-2: #7fd6c2; --night: #0c1a14; --ok: #2c6f86; --gold: #cf8f22; --alert: #b3263a; --idle: #8b958d; }
+[data-theme="clay"] { --bg: #faf6f1; --sand: #efe3d6; --ink: #2b1d17; --brand: #8f4a22; --glow: #ffb27a; --glow-2: #f3d98b; --night: #1d120d; --ok: #3f6b4f; --gold: #c98a12; --alert: #a8123f; --idle: #9a9089; }
+[data-theme="plum"] { --bg: #f8f5f8; --sand: #ebe2ea; --ink: #2a1830; --brand: #6f3a7c; --glow: #f0a6d2; --glow-2: #a9b8ff; --night: #180d1d; --ok: #2f6b57; --gold: #d08a25; --alert: #bd2a2f; --idle: #958c98; }
+[data-theme="sea"] { --bg: #f3f8f8; --sand: #dfe9e8; --ink: #0f2a30; --brand: #0d6473; --glow: #6fe3e0; --glow-2: #8fb8ff; --night: #07191e; --ok: #3c7040; --gold: #d38d24; --alert: #b8283a; --idle: #85949a; }
+[data-theme="mono"] { --bg: #f7f7f5; --sand: #e8e7e3; --ink: #1b1c1f; --brand: #34373d; --glow: #e9e4d4; --glow-2: #aeb6c2; --night: #101113; --ok: #35694f; --gold: #c98a1e; --alert: #b5262f; --idle: #919296; }
+
+:root {
+  /* 字型 */
+  --sans: -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --num: -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+  /* 動態 */
+  --ease: cubic-bezier(.2, .7, .1, 1);
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  color-scheme: light;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0; font-family: var(--sans); color: var(--ink); background: var(--bg);
+  font-size: 16px; line-height: 1.7; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: "palt" 0;
+}
+img, svg, canvas { display: block; }
+button, input, select { font: inherit; color: inherit; }
+a { color: inherit; }
+:focus-visible { outline: 2.5px solid var(--brand); outline-offset: 3px; border-radius: 6px; }
+.num { font-family: var(--num); font-variant-numeric: tabular-nums; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto !important; }
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+}
+
+/* 標題斷行平均；內文最後一行不留單字 */
+h1, h2, h3, h4 { text-wrap: balance; } p, li, small { text-wrap: pretty; }

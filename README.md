@@ -2,6 +2,8 @@
 
 國立臺灣海洋大學「物聯網技術與應用」期末專題（第 11 組：謝侑均、潘鑫哲、顏家駿）
 
+> 要接手繼續做：先看 [HANDOFF.md](HANDOFF.md)。
+
 裝在任何機車上的低成本節點：偵測搖晃與傾倒，當場播放中文嚇阻語音，並透過 oneM2M 平台把事件送到警報服務，由 LLM 寫成給車主的通知。
 
 ## 系統架構
@@ -11,6 +13,8 @@ ESP32-S3 節點 ──Wi-Fi/HTTP──▶ oneM2M IN-CSE（ACME CSE）──訂�
  震動 / 三軸 / 喇叭              AE · container · contentInstance          Python
 ```
 
+警報服務同時提供網頁：`http://127.0.0.1:8088`（首頁）和 `/app`（儀表板）。網頁的指令寫進 oneM2M 的 `commands` container，節點每 2 秒讀一次，做完把指令編號放進下一筆 `status` 回報。
+
 ## 資料夾
 
 | 資料夾 | 內容 |
@@ -18,6 +22,8 @@ ESP32-S3 節點 ──Wi-Fi/HTTP──▶ oneM2M IN-CSE（ACME CSE）──訂�
 | `ScootGuard_Node/` | 節點韌體：兩段式震動判斷、中文語音嚇阻、傾倒偵測、上傳 oneM2M |
 | `ScootGuard_HardwareTest/` | 硬體測試與診斷程式（接線診斷 `d`、腳位掃描 `f`、GPS 詢問 `u`） |
 | `platform/` | ACME CSE 設定、警報服務 `alert_service.py`、一鍵啟動 `start.sh` |
+| `platform/web_server.py` | 網頁後端：讀節點狀態、事件紀錄、下指令、問答（只接受本機連線） |
+| `web/` | 產品首頁與儀表板（React＋Vite），`npm run build` 後由後端提供 |
 | `voice_src/` | 嚇阻語音台詞與原始音檔（macOS Meijia 語音） |
 
 ## 硬體與接線
@@ -37,6 +43,8 @@ ESP32-S3 節點 ──Wi-Fi/HTTP──▶ oneM2M IN-CSE（ACME CSE）──訂�
 ## 節點韌體
 
 1. 複製 `ScootGuard_Node/secrets.example.h` 成 `secrets.h`，填入 2.4GHz Wi-Fi 與電腦 IP
+   - 選填 `CSE_MDNS`（電腦名稱）：換場地 IP 變了也能自動找到平台
+   - 選填 `WIFI_SSID2`：第一組連不上會自動換第二組
 2. Arduino 設定：ESP32S3 Dev Module、Flash 16MB、PSRAM OPI、USB CDC On Boot Enabled
 3. 用 arduino-cli 燒錄：
 
@@ -44,14 +52,26 @@ ESP32-S3 節點 ──Wi-Fi/HTTP──▶ oneM2M IN-CSE（ACME CSE）──訂�
 arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,CDCOnBoot=cdc,USBMode=hwcdc,PartitionScheme=app3M_fat9M_16MB" ScootGuard_Node
 ```
 
-序列埠（115200）指令：`t` 模擬警報、`f` 找車語音、`a` 切換上鎖、`s` 狀態、`g` GPS 狀態與地圖連結、`w` 掃描 Wi-Fi、`h` 測試連線
+序列埠（115200）指令：`t` 模擬警報、`f` 找車語音、`a` 切換上鎖、`p` 配對手機、`m` 顯示搖晃幅度 10 秒、`s` 狀態、`g` GPS 狀態與地圖連結、`w` 掃描 Wi-Fi、`h` 測試連線、`v` 喇叭檢查
 
-節點寫入兩個 oneM2M container：
+### 上鎖與搖晃判斷
+
+- 只有上鎖後才偵測，上鎖 5 秒後開始。斷電再開會維持原本的上鎖狀態。
+- 手機鑰匙：在儀表板按「配對手機」，60 秒內到手機的藍牙設定點 ScootGuard。之後手機走遠 10 秒自動上鎖，靠近自動解鎖，不用裝 App。用連線訊號強度判斷遠近，不能防中繼攻擊。
+- 搖晃看 MPU6050 的加速度變化，門檻低／中／高是 0.40／0.25／0.15 g（估算值，要在實車上調整）。超過門檻持續 3 秒，或 30 秒內 3 次才警報；短於 0.5 秒的碰撞不算。
+- 移走：上鎖後 GPS 顯示離開超過 100 公尺並持續 10 秒（至少 5 顆衛星）。還沒在戶外實測。
+- 傾倒：和上鎖時的姿勢相差超過 45 度，持續 2 秒。
+- 邏輯測試：`c++ -std=c++17 tests/logic_test.cpp -o /tmp/t && /tmp/t`
+- 重做語音：改 `voice_src/lines.tsv` 後執行 `platform/.venv/bin/python voice_src/build_voice.py`
+
+節點使用四個 oneM2M container：
 
 | container | 什麼時候寫 | 內容 |
 |---|---|---|
 | `events` | 警報發生時（斷線時暫存，最多 20 筆） | 事件類型、等級、傾斜角度、GPS 位置 |
-| `status` | 每 60 秒（只在連線時，不暫存） | 上鎖狀態、GPS 位置、衛星數、傾斜角度 |
+| `status` | 每 2 秒（只在連線時，不暫存，平台保留 300 筆） | 上鎖狀態、GPS、傾斜角度、每 0.5 秒的最大搖晃幅度（g）、手機鑰匙狀態、最後執行的指令 |
+| `location` | 每次上鎖時 | 停車位置；用 ACP 限制只有節點和管理者能讀 |
+| `commands` | 網頁寫入，節點讀取 | `動作 編號`：`find` 出聲、`arm` 上鎖、`disarm` 解鎖、`test` 測試警報、`pair`／`unpair` 手機配對、`auto_on`／`auto_off` 自動上鎖、`sens_0`–`2` 靈敏度、`vol_0`–`2` 音量 |
 
 GPS 欄位：`gps_fix` 是否定位、`sats` 定位用衛星數、`sats_view` 看得到的衛星數、`lat` / `lon`（從沒定位過是 `null`）、`fix_age_s` 距離最後一次定位幾秒。
 
@@ -64,9 +84,21 @@ cp secrets.env.example secrets.env   # 選填：Anthropic API key、Telegram tok
 ./start.sh
 ```
 
-沒有 API key 時會改用本機 Claude Code（`claude -p`）產生警報，兩者都沒有就用內建模板。
+沒有 API key 時會改用本機 Claude Code（`claude -p`）產生警報，兩者都沒有就用內建模板。Claude Code 登入過期時，終端機和網頁的「系統」頁會提示，執行 `claude` 後輸入 `/login` 即可。
 
 警報有座標時，服務會在 LLM 寫的文字後面自動附上 Google 地圖連結（座標由程式產生，不讓 LLM 自己寫，避免編造位置）。在 Telegram 傳 `/where` 或「車在哪」會讀 `status` 的最新一筆，回覆位置連結。
+
+## 網頁
+
+第一次執行 `./start.sh` 會自動建置，需要 Node.js。改過 `web/src` 後要重新建置：
+
+```bash
+cd web && npm install && npm run build
+```
+
+換配色：改 `web/index.html` 和 `web/app.html` 第 2 行的 `data-theme`（lake、forest、clay、plum、sea、mono）。
+
+首頁的實測數字（2026-12-21，家用 Wi-Fi、室內）：從網頁送出 12 個指令（9 次解除、1 次上鎖、2 次測試警報），計時從送出到 `status.last_cmd` 出現同一個編號。解除 1.5–2.1 秒；測試警報從送出到事件進平台 4.2 秒和 6.1 秒，包含播完語音。
 
 ## 展示用腳本
 

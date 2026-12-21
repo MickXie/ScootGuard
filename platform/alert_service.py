@@ -13,6 +13,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime
@@ -21,6 +22,8 @@ from pathlib import Path
 
 import anthropic
 import requests
+
+import web_server
 
 HERE = Path(__file__).parent
 CSE = "http://127.0.0.1:8080"
@@ -81,9 +84,14 @@ def setup_cse() -> None:
     )
     print(f"[oneM2M] 節點 AE：{r.status_code}")
     # 用節點自己的身分建 container：ACME 只讓建立者寫入，用 CAdmin 建的話節點會被 403 擋下
-    for cnt in ("events", "status"):
-        r = m2m("POST", f"/cse-in/{NODE}", 3, {"m2m:cnt": {"rn": cnt}}, origin="CScootGuardNode01")
+    # mni = 最多保留幾筆，status 每 2 秒一筆，不限制的話資料庫會一直長大
+    for cnt, mni in (("events", None), ("status", 300), ("commands", 50), ("location", 500)):
+        limit = {"mni": mni} if mni else {}
+        r = m2m("POST", f"/cse-in/{NODE}", 3, {"m2m:cnt": {"rn": cnt, **limit}}, origin="CScootGuardNode01")
         print(f"[oneM2M] container {cnt}：{r.status_code}")
+        if r.status_code == 409 and limit:
+            m2m("PUT", f"/cse-in/{NODE}/{cnt}", None, {"m2m:cnt": limit}, origin="CScootGuardNode01")
+    protect_location()
     r = requests.post(
         CSE + "/cse-in",
         headers={
@@ -98,6 +106,47 @@ def setup_cse() -> None:
     sub = {"m2m:sub": {"rn": "alert-sub", "nu": [NOTIFY_URL], "enc": {"net": [3]}, "nct": 1}}
     r = m2m("POST", f"/cse-in/{NODE}/events", 23, sub)
     print(f"[oneM2M] 訂閱 events：{r.status_code}{'' if r.ok else ' ' + r.text[:200]}")
+
+
+def protect_location() -> None:
+    """位置只給車主的節點和管理者：用 oneM2M 存取控制政策（ACP）鎖住有座標的 container。"""
+    who = {"acr": [{"acor": ["CAdmin", "CScootGuardNode01"], "acop": 63}]}
+    m2m("POST", "/cse-in", 1, {"m2m:acp": {"rn": "acpOwner", "pv": who, "pvs": who}})
+    r = m2m("GET", "/cse-in/acpOwner")
+    if not r.ok:
+        print(f"[oneM2M] 位置權限設定失敗：{r.status_code}")
+        return
+    ri = r.json()["m2m:acp"]["ri"]
+    codes = [m2m("PUT", f"/cse-in/{NODE}/{c}", None, {"m2m:cnt": {"acpi": [ri]}}, origin="CScootGuardNode01").status_code for c in ("location", "status", "events")]
+    print(f"[oneM2M] 位置權限（ACP）：{codes}（200 = 已套用）")
+
+
+# ---------------- 風險 ----------------
+RISKS = ("低", "中", "高")
+
+
+def rule_risk(ev: dict) -> tuple[int, list[str]]:
+    """依類型、再犯、次數、時段算出基本風險；AI 不能用時就用這個。"""
+    why, n = [], 0
+    if ev.get("type") == "test":
+        return 0, ["測試"]
+    if ev.get("type") == "moved":
+        n, why = 2, ["車子離開停車位置"]
+    elif ev.get("type") == "tipover":
+        n, why = 1, ["車子傾倒"]
+    if ev.get("level", 2) >= 3:
+        n, why = n + 1, why + ["2 分鐘內再犯"]
+    try:
+        t = datetime.strptime(ev["received_at"], "%Y-%m-%d %H:%M:%S")
+    except (KeyError, ValueError):
+        t = datetime.now()
+    if t.hour >= 22 or t.hour < 6:
+        n, why = n + 1, why + ["夜間"]
+    near = [e for e in recent_events(50) if e.get("type") != "test" and e.get("id") != ev.get("id")
+            and 0 <= (t - datetime.strptime(e["received_at"], "%Y-%m-%d %H:%M:%S")).total_seconds() < 600]
+    if len(near) >= 3:
+        n, why = n + 1, why + [f"10 分鐘內已有 {len(near)} 次"]
+    return min(n, 2), why or ["第一次搖晃"]
 
 
 # ---------------- 事件紀錄 ----------------
@@ -117,9 +166,11 @@ def recent_events(n: int = 30) -> list[dict]:
 ALERT_SYSTEM = (
     "你是 ScootGuard 機車防盜系統的警報助理。根據一筆感測事件，用繁體中文寫一則給車主的手機通知，"
     "兩句以內、不超過 60 字：第一句說發生什麼事和嚴重程度，第二句建議車主下一步。"
-    "type=vibration 是車被搖晃，type=tipover 是車倒了；level 2 是第一次警報、3 是再犯、4 是持續騷擾。"
+    "type=vibration 是車被搖晃，type=tipover 是車倒了，type=moved 是車子離開停車位置超過 100 公尺，type=test 是車主自己按的測試警報，請說明這是測試；level 2 是第一次警報、3 是再犯、4 是持續騷擾。"
     "tilt_deg 為 -1 代表沒有傾斜資料。gps_fix=false 或 lat 為 null 代表沒有即時定位。"
     "不要寫出經緯度或網址（系統會自動附上地圖連結），不要加表情符號，不要編造事件裡沒有的資訊。"
+    "另外依搖晃強度、次數、時段、類型判斷風險；rule_risk 是程式的初步判斷，可以調整。"
+    "輸出格式：第一行只寫「風險：低」、「風險：中」或「風險：高」，第二行開始寫通知。"
 )
 QA_SYSTEM = (
     "你是 ScootGuard 機車防盜系統的助理，用繁體中文、簡短回答車主關於自己機車的問題。"
@@ -149,7 +200,7 @@ def latest_status() -> dict | None:
 def where_text() -> str:
     st = latest_status()
     if st is None:
-        return "還沒收到節點的狀態回報（節點每 60 秒回報一次）。"
+        return "還沒收到節點的狀態回報（節點每 2 秒回報一次）。"
     link = map_link(st)
     if link is None:
         return f"節點在線，但 GPS 還沒定位（目前看得到 {st.get('sats_view', 0)} 顆衛星，室內通常定位不到）。"
@@ -159,6 +210,35 @@ def where_text() -> str:
 
 
 CLAUDE_CLI = shutil.which("claude") or str(Path.home() / ".local/bin/claude")
+
+
+llm_ok = False   # 最近一次確認 AI 能不能用；網頁會顯示，避免登入過期了還以為正常
+
+
+def check_llm() -> bool:
+    """API key 模式看 key；Claude Code 模式看登入有沒有過期。"""
+    global llm_ok
+    if llm is not None:
+        llm_ok = True
+    elif not Path(CLAUDE_CLI).exists():
+        llm_ok = False
+    else:
+        try:
+            r = subprocess.run([CLAUDE_CLI, "auth", "status"], capture_output=True, text=True, timeout=30, cwd="/tmp")
+            llm_ok = bool(json.loads(r.stdout).get("loggedIn"))
+        except (subprocess.TimeoutExpired, ValueError, AttributeError):
+            llm_ok = False
+    return llm_ok
+
+
+def watch_llm() -> None:
+    told = None
+    while True:
+        ok = check_llm()
+        if ok != told:
+            print("[LLM] 可以使用" if ok else "[LLM] 不能用：請在終端機執行 claude 並用 /login 重新登入（這段期間改用範本）")
+            told = ok
+        time.sleep(300 if ok else 20)
 
 
 def clean(text: str) -> str:
@@ -179,6 +259,10 @@ def ask_claude_code(system: str, prompt: str) -> str | None:
         print("[LLM] Claude Code 逾時，改用模板")
         return None
     out = clean(r.stdout)
+    if r.returncode != 0:
+        global llm_ok
+        llm_ok = False
+        print(f"[LLM] Claude Code 失敗，改用模板：{out[:120]}")
     return out if r.returncode == 0 and out else None
 
 
@@ -197,6 +281,8 @@ def ask_llm(system: str, prompt: str) -> str | None:
             messages=[{"role": "user", "content": prompt}],
         )
     except anthropic.AuthenticationError:
+        global llm_ok
+        llm_ok = False
         print("[LLM] API key 無效，改用模板")
         return None
     except anthropic.RateLimitError:
@@ -215,21 +301,40 @@ def ask_llm(system: str, prompt: str) -> str | None:
 
 
 def template_alert(ev: dict) -> str:
-    what = "被推倒" if ev.get("type") == "tipover" else "被持續搖晃"
+    if ev.get("type") == "test":
+        return "ScootGuard 測試警報：這是車主自己按的測試，通知功能正常，不需要處理。"
+    what = {"tipover": "被推倒", "moved": "離開了停車位置"}.get(ev.get("type"), "被持續搖晃")
     lvl = {2: "請留意", 3: "再次發生，請盡快查看", 4: "持續騷擾中，建議立刻前往或通知警衛"}.get(ev.get("level", 2), "請留意")
     return f"ScootGuard 警報：你的機車{what}（第 {ev.get('seq', '?')} 筆事件），{lvl}。"
 
 
 # ---------------- Telegram ----------------
-def tg_send(text: str) -> None:
+def tg_send(text: str) -> bool:
+    """回傳有沒有真的送到 Telegram。"""
     print(f"[通知] {text}")
     if not (TG_TOKEN and tg_chat_id):
-        return
+        return False
     try:
-        requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
-                      json={"chat_id": tg_chat_id, "text": text}, timeout=10)
+        return requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
+                             json={"chat_id": tg_chat_id, "text": text}, timeout=10).ok
     except requests.RequestException as e:
-        print(f"[Telegram] 傳送失敗：{e}")
+        print(f"[Telegram] 傳送失敗：{type(e).__name__}")  # 例外訊息含 token，不印出來
+        return False
+
+
+def answer(text: str) -> dict:
+    """回答車主的問題（Telegram 和網頁共用）；位置連結由程式附上。"""
+    if text.strip(" ?？。") in ("/where", "車在哪", "車在哪裡", "我的車在哪", "我的車在哪裡"):
+        return {"text": where_text(), "by": "system"}
+    events, st = recent_events(), latest_status()
+    prompt = (f"現在時間：{datetime.now():%Y-%m-%d %H:%M}\n最新狀態：{json.dumps(st, ensure_ascii=False)}\n"
+              f"事件紀錄（JSON，每行一筆）：\n{json.dumps(events, ensure_ascii=False)}\n\n車主的問題：{text}")
+    out = ask_llm(QA_SYSTEM, prompt)
+    if out is None:
+        return {"text": f"目前共有 {len(events)} 筆事件紀錄（AI 沒有回應，無法回答細節）。", "by": "system"}
+    if any(k in text for k in ("哪", "位置", "where")) and (link := map_link(st)):
+        out += f"\n{link}"
+    return {"text": out, "by": "llm"}
 
 
 def tg_poll_loop() -> None:
@@ -258,17 +363,7 @@ def tg_poll_loop() -> None:
                 continue
             if chat != tg_chat_id:
                 continue
-            if text in ("/where", "車在哪", "車在哪裡", "我的車在哪"):
-                tg_send(where_text())
-                continue
-            events = recent_events()
-            st = latest_status()
-            prompt = (f"最新狀態：{json.dumps(st, ensure_ascii=False)}\n"
-                      f"事件紀錄（JSON，每行一筆）：\n{json.dumps(events, ensure_ascii=False)}\n\n車主的問題：{text}")
-            answer = ask_llm(QA_SYSTEM, prompt) or f"目前共有 {len(events)} 筆事件紀錄（LLM 未啟用，無法回答細節）。"
-            if any(k in text for k in ("哪", "位置", "where")) and (link := map_link(st)):
-                answer += f"\n{link}"
-            tg_send(answer)
+            tg_send(answer(text)["text"])
 
 
 # ---------------- 通知接收 ----------------
@@ -293,6 +388,7 @@ class Handler(BaseHTTPRequestHandler):
             ev = json.loads(cin.get("con", "{}"))
         except json.JSONDecodeError:
             ev = {"raw": cin.get("con")}
+        ev["id"] = str(time.time_ns() // 1_000_000)
         ev["received_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         save_event(ev)
         threading.Thread(target=handle_event, args=(ev,), daemon=True).start()
@@ -305,10 +401,15 @@ def handle_event(ev: dict) -> None:
     print(f"[事件] {ev}")
     if ev.get("level", 0) < 2:
         return
-    text = ask_llm(ALERT_SYSTEM, json.dumps(ev, ensure_ascii=False)) or template_alert(ev)
-    if link := map_link(ev):
-        text += f"\n位置：{link}"
-    tg_send(text)
+    n, why = rule_risk(ev)
+    risk = RISKS[n]
+    written = ask_llm(ALERT_SYSTEM, json.dumps({**ev, "rule_risk": risk, "rule_reasons": why}, ensure_ascii=False))
+    if written and (m := re.match(r"\s*風險[：:]\s*([低中高])\s*", written)):
+        risk, written = m[1], written[m.end():].strip()
+    text = written or template_alert(ev)
+    link = map_link(ev)
+    sent = tg_send(f"【風險{risk}】" + text + (f"\n位置：{link}" if link else ""))
+    web_server.record_alert(ev, text, "llm" if written else "template", sent, risk, why)
 
 
 def main() -> None:
@@ -319,7 +420,9 @@ def main() -> None:
     llm_mode = ("Claude API " + MODEL) if llm else ("Claude Code CLI（claude -p）" if Path(CLAUDE_CLI).exists() else "模板")
     print(f"[服務] LLM：{llm_mode}")
     print(f"[服務] Telegram：{'已設定' if TG_TOKEN else '未設定，只印在終端機'}{'（chat id 已綁定）' if tg_chat_id else ''}")
+    threading.Thread(target=watch_llm, daemon=True).start()
     setup_cse()
+    web_server.start(sys.modules[__name__])
     if TG_TOKEN:
         if not tg_chat_id:
             print(f"[Telegram] 請用手機傳「/bind {BIND_CODE}」給你的機器人完成綁定")
