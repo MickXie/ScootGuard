@@ -2,7 +2,7 @@
 
 國立臺灣海洋大學「物聯網技術與應用」期末專題（第 11 組：謝侑均、潘鑫哲、顏家駿）
 
-> 要接手繼續做：先看 [HANDOFF.md](HANDOFF.md)。
+> 要接手繼續做：先看 [HANDOFF.md](HANDOFF.md)。 上台展示：看 [DEMO.md](DEMO.md)。
 
 裝在任何機車上的低成本節點：偵測搖晃與傾倒，當場播放中文嚇阻語音，並透過 oneM2M 平台把事件送到警報服務，由 LLM 寫成給車主的通知。
 
@@ -24,7 +24,7 @@ ESP32-S3 節點 ──Wi-Fi/HTTP──▶ oneM2M IN-CSE（ACME CSE）──訂�
 | `platform/` | ACME CSE 設定、警報服務 `alert_service.py`、一鍵啟動 `start.sh` |
 | `platform/web_server.py` | 網頁後端：讀節點狀態、事件紀錄、下指令、問答（只接受本機連線） |
 | `web/` | 產品首頁與儀表板（React＋Vite），`npm run build` 後由後端提供 |
-| `voice_src/` | 嚇阻語音台詞與原始音檔（macOS Meijia 語音） |
+| `voice_src/` | 嚇阻語音台詞與音檔（MeloTTS 離線語音） |
 
 ## 硬體與接線
 
