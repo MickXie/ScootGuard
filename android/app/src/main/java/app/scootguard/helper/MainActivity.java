@@ -55,10 +55,13 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String base = baseUrl();
-                Uri u = r.getUrl();
-                if (base != null && u.toString().startsWith(base)) return false;   // 自己的網址留在 App 裡
-                startActivity(new Intent(Intent.ACTION_VIEW, u));                  // 其他（地圖等）用瀏覽器開
-                return true;
+                Uri u = r.getUrl(), b = base == null ? null : Uri.parse(base);
+                // 比對完整的 scheme＋主機＋埠，不能只比開頭：x.trycloudflare.com.壞人.com 也是同樣開頭
+                if (b != null && "https".equals(u.getScheme()) && b.getHost() != null
+                        && b.getHost().equalsIgnoreCase(u.getHost()) && u.getPort() == b.getPort()) return false;   // 自己的網址留在 App 裡
+                String sc = u.getScheme();
+                if ("https".equals(sc) || "http".equals(sc)) startActivity(new Intent(Intent.ACTION_VIEW, u));   // 其他網頁（地圖等）用瀏覽器開
+                return true;                                                                                       // 其他 scheme 一律不開
             }
             @Override
             public void onPageFinished(WebView v, String url) { CookieManager.getInstance().flush(); }   // 登入記住

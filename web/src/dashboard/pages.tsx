@@ -323,7 +323,7 @@ function SightingRow({ st }: { st: State | null }) {
       <div>
         {s ? <>
           <p className="desc">最後一次有手機看到車子：{ago(s.ago_s)}。當時車子{s.armed ? "已上鎖" : "未上鎖"}，{s.wifi ? "Wi-Fi 正常" : "沒有 Wi-Fi"}{s.queued ? `，有 ${s.queued} 筆事件等著送` : ""}{s.alarm ? "，10 分鐘內有警報" : ""}。</p>
-          {osm ? <p className="desc">手機當時的位置（誤差約 {Math.round(s.acc ?? 0)} 公尺）：<a href={osm} target="_blank" rel="noreferrer">在地圖上看</a></p> : <p className="desc">那支手機沒有提供位置。</p>}
+          {osm ? <p className="desc">回報手機當時的位置（誤差約 {Math.round(s.acc ?? 0)} 公尺）：<a href={osm} target="_blank" rel="noreferrer">在地圖上看</a><br />位置是那支手機自己說的，平台無法驗證；車子的狀態才是加密驗證過的。</p> : <p className="desc">那支手機沒有提供位置。</p>}
         </> : <p className="desc">這次啟動後還沒有手機看到車子。</p>}
       </div></div>
   );
