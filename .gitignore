@@ -5,17 +5,12 @@ platform/.telegram_chat_id
 platform/.cse_token
 platform/.cse_token_hash
 ScootGuard_Node/cse_token.h
-platform/tracks.json
-platform/place.json
 
-# Python 環境與執行期資料
+# Python 環境；platform/data/ 是 oneM2M 伺服器（ACME）的資料庫，每 2 秒在變、會自己重建，不上傳
+# 事件、警報、標記、軌跡、手機目擊、連線時段是開源的展示資料，有上傳（使用者 2026-12-22 決定）
 platform/.venv/
 platform/data/
 platform/logs/
-platform/events.jsonl
-platform/alerts.json
-platform/reviews.json
-platform/uptime.json
 platform/*.tmp
 
 # 網頁
@@ -25,7 +20,6 @@ __pycache__/
 
 # 系統檔
 .DS_Store
-platform/tuned.json
 
 # 手機轉送與遠端更新
 platform/ota/
@@ -41,6 +35,4 @@ android/app/build/
 android/local.properties
 platform/.login_code
 platform/.cloudflared.pid
-platform/sightings.json
-platform/.demo_backup/
 tools/.osm_cache/
