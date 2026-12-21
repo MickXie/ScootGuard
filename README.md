@@ -84,7 +84,9 @@ cp secrets.env.example secrets.env   # 選填：Anthropic API key、Telegram tok
 ./start.sh
 ```
 
-AI 的順序：DeepSeek key → Anthropic key → 本機 Claude Code → 內建範本。DeepSeek、Claude API、Telegram 的金鑰都在網頁「系統」頁填：會先確認能不能用，再存進 `platform/secrets.env`，馬上生效。Wi-Fi 密碼不在這裡，它要編譯進板子（`ScootGuard_Node/secrets.h`）。選了一個就不會自動換到下一個，出錯時用範本。
+AI 的順序：DeepSeek key → Anthropic key → 本機 Claude Code → 內建範本。DeepSeek、Claude API、Telegram 的金鑰都在網頁「系統」頁填：會先確認能不能用，再存進 `platform/secrets.env`，馬上生效。Wi-Fi 密碼不在這裡，它要編譯進板子（`ScootGuard_Node/secrets.h`）。
+
+網頁開著時，有新警報會在右上角跳出通知；「系統」頁可以另外打開電腦的系統通知。選了一個就不會自動換到下一個，出錯時用範本。
 
 沒有 API key 時會改用本機 Claude Code（`claude -p`）產生警報，兩者都沒有就用內建模板。Claude Code 登入過期時，終端機和網頁的「系統」頁會提示，執行 `claude` 後輸入 `/login` 即可。
 

@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../shared/Icon";
 import { LEVEL, TYPE, WD, ago, detail, iso, isNight, lockWhy, post, recentAlarm, stamp, when, type Ev, type Log, type Review, type Secret, type State } from "./api";
+import { canNotify, notifyOn, setNotify } from "./Toasts";
 import { Card, Commands, Kpi, Location, Num, Pill } from "./parts";
 
 /* =================== 總覽 =================== */
@@ -220,6 +221,16 @@ function Keys({ st }: { st: State | null }) {
       </div></div>
   );
 }
+function NotifyRow() {
+  const [on, setOn] = useState(notifyOn), [msg, setMsg] = useState("");
+  const flip = async (want: boolean) => { const ok = await setNotify(want); setOn(ok); setMsg(want && !ok ? "瀏覽器沒有允許通知。請到網址列左邊的網站設定，把「通知」改成允許。" : ""); };
+  return (
+    <div className="set-row"><div><h3>警報通知</h3><p className="desc">有新警報時，網頁右上角一定會跳出通知。看別的視窗時，也可以用電腦的系統通知。</p></div>
+      <div><label className="switch"><span>電腦系統通知</span><input type="checkbox" checked={on} disabled={!canNotify} onChange={(e) => flip(e.target.checked)} /></label>
+        {msg && <p className="msg err" role="status">{msg}</p>}
+        <p className="desc">這個網頁要開著才會通知，放在背景太久可能會晚一點；最可靠的是 Telegram。</p></div></div>
+  );
+}
 export function SystemPage({ st, big, setBig }: { st: State | null; big: boolean; setBig: (b: boolean) => void }) {
   const s = st?.status, on = !!st?.online;
   const row = (k: string, ok: boolean, yes: string, no: string) => <li><span>{k}</span><Pill kind={ok ? "ok" : ""}>{ok ? yes : no}</Pill></li>;
@@ -235,6 +246,7 @@ export function SystemPage({ st, big, setBig }: { st: State | null; big: boolean
           {row("Telegram 推播", !!st?.telegram, "已綁定", "還沒設定，通知只顯示在這裡")}
         </ul></div>
       <Keys st={st} />
+      <NotifyRow />
       <div className="set-row"><div><h3>顯示</h3><p className="desc">投影或遠一點看的時候，把字放大。</p></div>
         <div><label className="switch"><span>字放大</span><input type="checkbox" checked={big} onChange={(e) => setBig(e.target.checked)} /></label></div></div>
       <div className="set-row about"><div><h3>警報規則</h3></div><div>

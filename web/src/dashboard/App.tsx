@@ -4,6 +4,7 @@ import { Icon, Mark, type IconName } from "../shared/Icon";
 import { api, type Log, type State } from "./api";
 import { Tooltip } from "./parts";
 import { LivePage } from "./live";
+import { Toasts } from "./Toasts";
 import { AlertsPage, AskPage, Overview, SystemPage, WeekPage, liveView, type Msg } from "./pages";
 
 type Page = "overview" | "live" | "alerts" | "week" | "ask" | "system";
@@ -79,6 +80,7 @@ export function App() {
         </section></main>
       </div>
       <nav className="tabbar" aria-label="分頁">{links(true)}</nav>
+      <Toasts log={log} />
       <Tooltip />
     </>
   );
