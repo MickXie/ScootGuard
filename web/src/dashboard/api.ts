@@ -3,6 +3,7 @@ export type NodeStatus = {
   armed: boolean; gps_fix: boolean; sats: number; sats_view: number; lat: number | null; lon: number | null; fix_age_s?: number;
   tilt_deg: number; queued: number; thr?: number; sens?: number; vol?: number; style?: number; tracking?: boolean; auto?: boolean; lock_by?: "manual" | "phone" | "boot";
   phone?: "none" | "pairing" | "near" | "away"; phone_rssi?: number | null; rssi?: number; last_cmd?: string; uptime_s: number;
+  power?: "pc" | "usb"; power_min?: number; helpers?: number; net_off?: boolean; via?: "relay"; fw?: string; ota?: string; cpu_mhz?: number;
 };
 export type Secret = "deepseek" | "anthropic" | "telegram";
 export type State = {
@@ -10,6 +11,8 @@ export type State = {
   trace: [number, number, number][];           // [幾秒前（負數）, 0.5 秒內的最大搖晃幅度（g）, 傾斜角]
   llm: string | null; llm_ok: boolean; llm_note?: string; telegram: boolean;
   keys?: Record<Secret, boolean>; tg_bind?: { cmd: string; url: string | null } | null;
+  phone?: { code: string };
+  relay?: { url: string | null; ago_s: number | null; count: number }; fw?: { sha256: string; size: number; built: number } | null;
 };
 export type Review = "pending" | "confirmed" | "false_alarm";
 export type Ev = {
@@ -17,7 +20,7 @@ export type Ev = {
   map: string | null; alert: { text: string; by: "llm" | "template"; ai?: string | null; notified: boolean; risk?: "低" | "中" | "高"; why?: string[] } | null; review: Review;
 };
 export type Log = { events: Ev[]; uptime: Record<string, number[]>; track?: [number, number, number][] | null };
-export type Command = "find" | "arm" | "disarm" | "test" | "pair" | "unpair" | "auto_on" | "auto_off" | `sens_${0 | 1 | 2}` | `vol_${0 | 1 | 2}` | `style_${0 | 1 | 2}`;
+export type Command = "find" | "arm" | "disarm" | "test" | "pair" | "unpair" | "auto_on" | "auto_off" | "net_off" | "net_on" | `sens_${0 | 1 | 2}` | `vol_${0 | 1 | 2}` | `style_${0 | 1 | 2}`;
 
 export const api = <T,>(p: string): Promise<T> => fetch(p, { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); });
 export const post = <T,>(p: string, body: unknown): Promise<T> =>
@@ -44,6 +47,12 @@ export const lockWhy = (s: NodeStatus) => {
   const by = s.lock_by === "phone" ? (s.armed ? "手機走遠，車子自動上鎖。" : "手機靠近，車子自動解鎖。") : s.lock_by === "manual" ? (s.armed ? "你手動上鎖。" : "你手動解鎖。") : "維持上次關機前的狀態。";
   return by + (s.phone === "none" ? "還沒配對手機，只能手動上鎖。" : s.auto === false ? "自動上鎖已關閉。" : s.armed ? "手機靠近就會自動解鎖。" : "手機走遠 10 秒後會自動上鎖。");
 };
+
+/** 供電：接電腦沒有電量問題；行動電源或充電器讀不到剩幾 %，只能說用了多久 */
+export const powerText = (s: NodeStatus) => !s.power ? "—" : s.power === "pc" ? "接電腦（不限）"
+  : `行動電源，已用 ${(s.power_min ?? 0) < 60 ? `${s.power_min ?? 0} 分鐘` : `${Math.floor((s.power_min ?? 0) / 60)} 小時 ${(s.power_min ?? 0) % 60} 分`}`;
+/** 這筆狀態怎麼送來的 */
+export const linkText = (s: NodeStatus) => s.via === "relay" ? "手機轉送" : s.rssi != null ? `Wi-Fi ${s.rssi} dBm` : "Wi-Fi";
 
 /** 最近 2 分鐘內的警報：總覽和即時頁用它決定要不要變紅 */
 export const recentAlarm = (log: Log | null) => {

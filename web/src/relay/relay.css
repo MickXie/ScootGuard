@@ -1,0 +1,22 @@
+/* 幫忙轉送網頁：顏色只用 theme.css 的變數 */
+.relay { max-width: 520px; margin: 0 auto; padding: 24px 18px 40px; line-height: 1.6; }
+.relay h1 { font-size: 1.45rem; margin: 0 0 6px; }
+.relay h2 { font-size: 1rem; margin: 0 0 6px; }
+.relay .sub { color: var(--ink-2); margin: 0 0 18px; }
+.relay .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-bottom: 14px; }
+.relay .card.small { font-size: .93rem; color: var(--ink-2); }
+.relay ul { margin: 0; padding-left: 1.2em; }
+.relay .state { font-size: 1.2rem; font-weight: 700; margin: 0; }
+.relay .state.ok { color: var(--ok); }
+.relay .state.bad { color: var(--alert); }
+.relay .detail { color: var(--muted); margin: 4px 0 14px; min-height: 1.6em; }
+.relay .btn { display: block; width: 100%; font: inherit; font-weight: 700; padding: 14px; border-radius: 12px; border: 0; background: var(--brand); color: var(--surface); cursor: pointer; }
+.relay .btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line-2); margin-top: 8px; }
+.relay .btn:disabled { background: var(--disabled); cursor: not-allowed; }
+.relay .btn:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.relay .note { color: var(--alert); margin: 8px 0 0; }
+.relay .note:empty { display: none; }
+.relay .lbl { display: block; font-weight: 700; margin-bottom: 6px; }
+.relay .code { width: 100%; box-sizing: border-box; font: inherit; font-size: 1.4rem; letter-spacing: .3em; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); color: var(--ink); }
+.relay .code:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.relay a { color: var(--brand); }

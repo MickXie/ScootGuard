@@ -524,3 +524,9 @@ h1, h2, h3, h4 { letter-spacing: 0; }
 .cm-trk { margin-top: 8px; font-size: .92rem; color: var(--ink-2); } .cm-trk i { display: inline-block; width: 18px; height: 5px; margin: 0 6px 2px 0; border-radius: 3px; background: var(--brand); }
 .leaflet-container a { color: var(--brand); } .leaflet-bar a { width: 36px !important; height: 36px !important; line-height: 34px !important; color: var(--ink) !important; }
 @media (max-width: 860px) { .cm.big .cm-map { height: 300px; } }
+
+/* 系統頁：手機轉送網址 */
+.relay-url { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 6px; }
+.relay-url code { word-break: break-all; background: var(--sunken); padding: 4px 8px; border-radius: 8px; }
+.relay-btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.login-code { font-size: 1.25rem; letter-spacing: .15em; font-variant-numeric: tabular-nums; }

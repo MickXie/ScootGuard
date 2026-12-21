@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-Hant-TW" data-theme="forest">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>幫忙轉送｜ScootGuard</title>
+<meta name="theme-color" content="#f5f7f2">
+<meta name="robots" content="noindex">
+</head>
+<body>
+<main class="relay">
+  <h1>幫這台機車傳一下消息</h1>
+  <p class="sub">這台車停在沒有網路的地方。按下按鈕後，你的手機會用藍牙收下車子的訊息，用你的網路轉給車主，大約 3 秒一次。</p>
+
+  <section class="card">
+    <p id="state" class="state" role="status" aria-live="polite">還沒連上</p>
+    <p id="detail" class="detail"></p>
+    <button id="go" class="btn" type="button">連上車子，開始轉送</button>
+    <button id="stop" class="btn ghost" type="button" hidden>停止</button>
+  </section>
+
+  <section class="card small">
+    <h2>你會看到什麼？</h2>
+    <ul>
+      <li>看不到車子的內容和位置：訊息是加密的，只有車主的平台打得開。</li>
+      <li>不會配對、不會改你的手機設定，關掉這個網頁就停止。</li>
+      <li>每次只用到幾百 bytes 的網路。</li>
+    </ul>
+    <p class="note" id="support"></p>
+  </section>
+</main>
+<script type="module" src="/src/relay/main.ts"></script>
+</body>
+</html>

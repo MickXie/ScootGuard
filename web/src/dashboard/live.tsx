@@ -1,7 +1,7 @@
 // 「即時監測」頁：節點每 2 秒回報一次，內含每 0.5 秒的最大搖晃幅度和傾斜角
 import { useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../shared/Icon";
-import { TYPE, ago, lockWhy, recentAlarm, type Log, type State } from "./api";
+import { TYPE, ago, lockWhy, recentAlarm, type Log, type State, linkText, powerText } from "./api";
 import { CarMap } from "./CarMap";
 import { Commands, LockCard } from "./parts";
 
@@ -64,8 +64,8 @@ export function LivePage({ st, log, reload }: { st: State | null; log: Log | nul
   const live = on ? st!.trace : [];
   const m: [string, string][] = [
     ["傾斜", on && s!.tilt_deg >= 0 ? `${s!.tilt_deg}°` : "—"],
-    ["衛星（看得到）", on ? `${s!.sats_view} 顆` : "—"],
-    ["Wi-Fi 訊號", on && s!.rssi != null ? `${s!.rssi} dBm` : "—"],
+    ["連線", on ? linkText(s!) : "—"],
+    ["供電", on ? powerText(s!) : "—"],
     ["等待補傳", on ? `${s!.queued} 筆` : "—"],
   ];
   return (

@@ -1,10 +1,10 @@
 // 分頁：總覽／警報紀錄／一週紀錄／問 AI／系統；「即時監測」在 live.tsx
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../shared/Icon";
-import { LEVEL, TYPE, WD, ago, detail, iso, isNight, lockWhy, post, recentAlarm, stamp, when, type Ev, type Log, type Review, type Secret, type State } from "./api";
+import { LEVEL, TYPE, WD, ago, detail, iso, isNight, linkText, lockWhy, post, powerText, recentAlarm, stamp, when, type Ev, type Log, type Review, type Secret, type State } from "./api";
 import { CarMap } from "./CarMap";
 import { canNotify, notifyOn, setNotify } from "./Toasts";
-import { Card, Commands, Kpi, Num, Pill } from "./parts";
+import { Card, Commands, Kpi, Num, Pill, runCommand } from "./parts";
 
 /* =================== 總覽 =================== */
 export type View = { sign: string; color: string; cls: string; title: string; say: string };
@@ -232,6 +232,74 @@ function NotifyRow() {
         <p className="desc">這個網頁要開著才會通知，放在背景太久可能會晚一點；最可靠的是 Telegram。</p></div></div>
   );
 }
+/** 手機轉送：給幫忙的人打開的網址，以及展示用的「假裝沒網路」 */
+function RelayRow({ st }: { st: State | null }) {
+  const r = st?.relay, s = st?.status, on = !!st?.online;
+  const [msg, setMsg] = useState("");
+  const [copied, setCopied] = useState(false);
+  const url = r?.url ? `${r.url}/relay` : null;
+  const netOff = async () => {
+    setMsg("已送出：車子會斷開 Wi-Fi，接下來要靠手機轉送。");
+    try { await post("/api/command", { cmd: "net_off" }); } catch (e) { setMsg((e as Error).message); }
+  };
+  const netOn = async () => {
+    setMsg("已送出，等手機把指令帶給車子⋯");
+    try { setMsg((await runCommand("net_on")) ? "車子恢復 Wi-Fi 了。" : "20 秒內沒有回報：手機轉送網頁還開著嗎？"); } catch (e) { setMsg((e as Error).message); }
+  };
+  return (
+    <div className="set-row"><div><h3>手機轉送</h3><p className="desc">車子沒網路時，任何人用 Android Chrome 打開這個網址，就能用藍牙幫忙把訊息帶到平台、把指令帶回車子。內容是加密的，幫忙的人看不到。</p></div>
+      <div>
+        {url ? <p className="relay-url"><code>{url}</code>
+          <button className="btn ghost small" onClick={() => { navigator.clipboard?.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "已複製" : "複製"}</button></p>
+          : <p className="desc">還沒有對外網址：平台啟動時會自動開 Cloudflare 臨時通道，需要先 <code>brew install cloudflared</code>。</p>}
+        <p className="desc">{r?.ago_s != null ? `最後一次有手機轉送：${ago(r.ago_s)}，共 ${r.count} 次。` : "這次啟動後還沒有手機轉送過。"}
+          {on && s?.via === "relay" ? "現在車子的狀態是經由手機轉送的。" : ""}</p>
+        <p className="desc">展示用：</p>
+        <div className="relay-btns">
+          <button className="btn ghost small" disabled={!on || !!s?.net_off} onClick={netOff}>讓車子假裝沒網路</button>
+          <button className="btn ghost small" disabled={!on || !s?.net_off} onClick={netOn}>恢復網路</button>
+        </div>
+        {msg && <p className="desc" role="status">{msg}</p>}
+      </div></div>
+  );
+}
+
+/** 手機開儀表板：同一個通道網址的 /app，第一次要輸入登入碼 */
+function PhoneRow({ st }: { st: State | null }) {
+  const base = st?.relay?.url, code = st?.phone?.code;
+  const [copied, setCopied] = useState(false);
+  const url = base ? `${base}/app` : null;
+  return (
+    <div className="set-row"><div><h3>用手機開儀表板</h3><p className="desc">手機用 4G 或任何 Wi-Fi 打開這個網址，輸入登入碼。登入後 30 天內不用再輸入。登入碼每次重開平台都會換。</p></div>
+      <div>
+        {url ? <p className="relay-url"><code>{url}</code>
+          <button className="btn ghost small" onClick={() => { navigator.clipboard?.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "已複製" : "複製"}</button></p>
+          : <p className="desc">還沒有對外網址：需要 Cloudflare 臨時通道（<code>brew install cloudflared</code>）。</p>}
+        {code && <p className="desc">登入碼：<strong className="login-code">{code}</strong></p>}
+      </div></div>
+  );
+}
+
+/** 遠端更新：不用接 USB，車子自己用 Wi-Fi 下載新韌體 */
+function OtaRow({ st }: { st: State | null }) {
+  const s = st?.status, fw = st?.fw, on = !!st?.online;
+  const [msg, setMsg] = useState("");
+  const go = async () => {
+    setMsg("已送出，車子下載和重開機約 1 分鐘⋯");
+    try { await post("/api/ota", {}); } catch (e) { setMsg((e as Error).message); }
+  };
+  return (
+    <div className="set-row"><div><h3>遠端更新韌體</h3><p className="desc">換語音、改程式都不用接線。新版本連不上平台 2 分鐘，車子會自動退回舊版。</p></div>
+      <div>
+        <p className="desc">車上的版本：{s?.fw ? <code>{s.fw}</code> : "不明"}{s?.ota ? `（${s.ota}）` : ""}</p>
+        <p className="desc">{fw ? `等著更新的版本：${new Date(fw.built * 1000).toLocaleString("zh-TW")} 編譯，${(fw.size / 1048576).toFixed(2)} MB。` : "還沒有新韌體：先在電腦執行 ./flash.sh --ota。"}</p>
+        <button className="btn small" disabled={!fw || !on || s?.via === "relay"} onClick={go}>用 Wi-Fi 更新車子</button>
+        {s?.via === "relay" && <p className="desc">經由手機轉送時不能更新，要等車子有 Wi-Fi。</p>}
+        {msg && <p className="desc" role="status">{msg}</p>}
+      </div></div>
+  );
+}
+
 export function SystemPage({ st, big, setBig }: { st: State | null; big: boolean; setBig: (b: boolean) => void }) {
   const s = st?.status, on = !!st?.online;
   const row = (k: string, ok: boolean, yes: string, no: string) => <li><span>{k}</span><Pill kind={ok ? "ok" : ""}>{ok ? yes : no}</Pill></li>;
@@ -240,12 +308,16 @@ export function SystemPage({ st, big, setBig }: { st: State | null; big: boolean
       <div className="set-row"><div><h3>連線狀態</h3><p className="desc">從車子到通知，每一段現在通不通。</p></div>
         <ul className="sys">
           {row("oneM2M 平台（ACME CSE）", !!st?.platform, "運作中", "沒有回應")}
-          {row("車上節點（ESP32-S3）", on, "連線中", "離線")}
+          {row("車上節點（ESP32-S3）", on, on ? linkText(s!) : "", "離線")}
+          {row("供電", on && !!s!.power, on ? powerText(s!) : "", "不明")}
           {row("傾斜感測（MPU6050）", on && s!.tilt_deg >= 0, "正常", on ? "讀不到" : "不明")}
           {row("GPS（NEO-6M）", on && s!.gps_fix, "已定位", on ? `未定位，看得到 ${s!.sats_view} 顆` : "不明")}
           {row("AI 通知與問答", !!st?.llm_ok, st?.llm ?? "", `${st?.llm_note || "沒有設定"}，暫用範本`)}
           {row("Telegram 推播", !!st?.telegram, "已綁定", "還沒設定，通知只顯示在這裡")}
         </ul></div>
+      <PhoneRow st={st} />
+      <RelayRow st={st} />
+      <OtaRow st={st} />
       <Keys st={st} />
       <NotifyRow />
       <div className="set-row"><div><h3>顯示</h3><p className="desc">投影或遠一點看的時候，把字放大。</p></div>

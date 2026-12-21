@@ -26,3 +26,12 @@ __pycache__/
 # 系統檔
 .DS_Store
 platform/tuned.json
+
+# 手機轉送與遠端更新
+platform/ota/
+ScootGuard_Node/fw_version.h
+platform/.relay_url
+platform/.phone_sessions.json
+platform/.relay_marks.json
+platform/.cloudflared.log
+ScootGuard_Node/build/

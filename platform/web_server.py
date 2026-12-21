@@ -5,6 +5,7 @@
 """
 
 import json
+import re
 import mimetypes
 import threading
 import time
@@ -15,12 +16,15 @@ from pathlib import Path
 
 import requests
 
+import relay
+
 HERE = Path(__file__).parent
 DIST = HERE.parent / "web" / "dist"
 PORT = 8088
 OFFLINE_AFTER = 12          # 節點每 2 秒回報，12 秒沒消息就當作離線
-COMMANDS = {"find", "arm", "disarm", "test", "pair", "unpair", "auto_on", "auto_off"} | {f"{k}_{i}" for k in ("sens", "vol", "style") for i in range(3)}
+COMMANDS = {"find", "arm", "disarm", "test", "pair", "unpair", "auto_on", "auto_off", "net_off", "net_on"} | {f"{k}_{i}" for k in ("sens", "vol", "style") for i in range(3)}
 INTERNAL = {"night_0", "night_1"}      # 只有後端自己能下，網頁不能
+OTA_CMD = re.compile(r"ota:[0-9a-f]{64}:\d{6,7}")   # 遠端更新，由 /api/ota 產生
 ALERTS, REVIEWS, UPTIME = HERE / "alerts.json", HERE / "reviews.json", HERE / "uptime.json"
 TUNED = HERE / "tuned.json"
 PLACE = HERE / "place.json"            # 最後一次定位的位置，車子重開機或離線後還找得到
@@ -167,6 +171,9 @@ def state() -> dict:
         "keys": {"deepseek": bool(svc.deepseek_key), "anthropic": svc.llm is not None, "telegram": bool(svc.TG_TOKEN)},   # 只說有沒有填，不回傳內容
         "tg_bind": svc.tg_bind(),
         "telegram": bool(svc.TG_TOKEN and svc.tg_chat_id),
+        "phone": {"code": relay.LOGIN_CODE},
+        "relay": {"url": relay.relay_url(), "ago_s": round(now - relay.stats["last"]) if relay.stats["last"] else None, "count": relay.stats["count"]},
+        "fw": relay.fw_info(),
     }
 
 
@@ -180,7 +187,7 @@ def events() -> dict:
 
 
 def send_command(cmd: str) -> tuple[int, dict]:
-    if cmd not in COMMANDS | INTERNAL:
+    if cmd not in COMMANDS | INTERNAL and not OTA_CMD.fullmatch(cmd):
         return 400, {"error": "不認得的指令"}
     if not is_online():
         return 409, {"error": "車子現在沒有連線，指令送不到"}
@@ -244,6 +251,12 @@ class Web(BaseHTTPRequestHandler):
             if self.path == "/api/key" and b.get("name") in svc.SECRETS and isinstance(b.get("value"), str):
                 problem = svc.set_secret(b["name"], b["value"].strip())
                 return self.js({"error": problem} if problem else {"ok": True}, 400 if problem else 200)
+            if self.path == "/api/ota":
+                fw = relay.fw_info()
+                if not fw:
+                    return self.js({"error": "還沒有新韌體：先執行 ./flash.sh --ota"}, 409)
+                code, out = send_command(f"ota:{fw['sha256']}:{fw['size']}")
+                return self.js(out, code)
             if self.path == "/api/telegram_test":
                 sent = svc.tg_send("ScootGuard 測試訊息：Telegram 推播正常。")
                 return self.js({"ok": True} if sent else {"error": "沒有送出，請確認已經綁定"}, 200 if sent else 502)

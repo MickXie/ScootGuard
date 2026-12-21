@@ -23,6 +23,7 @@ from pathlib import Path
 import anthropic
 import requests
 
+import relay
 import web_server
 
 HERE = Path(__file__).parent
@@ -679,6 +680,7 @@ def main() -> None:
     threading.Thread(target=watch_llm, daemon=True).start()
     setup_cse()
     web_server.start(sys.modules[__name__])
+    relay.start(sys.modules[__name__], web_server)
     if TG_TOKEN and not tg_chat_id:
         print(f"[Telegram] 請用手機傳「/bind {BIND_CODE}」給你的機器人完成綁定（網頁「系統」頁也有連結）")
     threading.Thread(target=tg_poll_loop, daemon=True).start()

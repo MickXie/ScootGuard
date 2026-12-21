@@ -59,6 +59,7 @@
 
 ```bash
 git clone https://github.com/MickXie/ScootGuard.git && cd ScootGuard
+brew install cloudflared                                         # 手機用的對外網址
 python3 -m venv platform/.venv
 platform/.venv/bin/pip install acmecse anthropic requests numpy pyserial
 cp ScootGuard_Node/secrets.example.h ScootGuard_Node/secrets.h   # 自己填 Wi-Fi、電腦 IP
@@ -66,6 +67,7 @@ cp platform/secrets.env.example platform/secrets.env             # 選填：API 
 (cd web && npm install && npm run build)
 ./platform/start.sh                                              # 平台＋網頁 http://127.0.0.1:8088
 ./flash.sh                                                       # 編譯並燒錄（板子接 USB）
+./flash.sh --ota                                                 # 之後可以不接線，用 Wi-Fi 更新
 ```
 
 - 換電腦後，`secrets.h` 的 `CSE_HOST` 一定要改成新電腦的 IP，或填 `CSE_MDNS`，再重新燒錄。
@@ -76,7 +78,9 @@ cp platform/secrets.env.example platform/secrets.env             # 選填：API 
 
 - **手機鑰匙只測過 Android**：iPhone 會不會自動重連未實測。遠近門檻在 `logic.h` 的 `NEAR_DBM`、`FAR_DBM`；實測旁邊 -50～-63、別的房間 -71～-87 dBm。
 - **說話時的吱吱聲**：不說話時的滋滋聲已解決（播完就關擴大機）。顏家駿回報他測試時說話中仍有吱吱聲，已排除電源來源、Wi-Fi、語音檔；換成 MeloTTS 後，使用者聽「我在這裡」是清楚的。
-- **手機轉送 Telegram（`ble-relay` 分支，實驗）**：板子沒網路時，用藍牙把警報交給手機 Chrome 轉送。能編譯，**未燒錄、未實測**，展示前不要合併進 `main`。
+- **手機藍牙轉送：未實測**。平台端（加密、防重放、經 Cloudflare 通道）有單元測試和外部網址實測；板子已燒錄新版。Mac 的終端機沒有藍牙權限（程式被系統結束，代碼 134），沒辦法用電腦假裝手機，要用 Android Chrome 開 `/relay` 實測。
+- **行動電源**：電量讀不到（行動電源不提供），網頁只顯示「行動電源，已用 N 分鐘」。插原生 USB 且電腦有開序列埠時顯示「接電腦（不限）」。2026-12-21 換行動電源後，板子在開機 81 秒時停止回報，原因未查明（可能是行動電源電流太小自動斷電）。
+- **省電只有輕度**：CPU 降到 80 MHz。深度睡眠、震動喚醒沒做（醒來要重連 Wi-Fi，警報會慢好幾秒）。
 - **搖晃門檻沒有在真機車上調過**：新版韌體在桌上實際觸發過 6 次震動警報（12/21 14:46–14:48）；預設 0.25 g 是估算值。序列埠輸入 `m` 可以看 10 秒的實際幅度。
 - **oneM2M 連線沒有加密**：權杖和 ACP 擋得住一般人，但同一個 Wi-Fi 上能側錄封包的人仍可能拿到權杖。報告要列為限制；正式使用要加 TLS。
 - GPS 還沒在戶外定位成功過，所以「移走 100 公尺」警報和停車位置只測過邏輯。
@@ -92,10 +96,12 @@ cp platform/secrets.env.example platform/secrets.env             # 選填：API 
 | 停車位置、車被移走 | 程式完成，等戶外 GPS 驗證；用節點的 GPS，不是手機的 |
 | 儀表板 | 自己做的網頁，取代 Grafana；Node-RED 改用 Python |
 | 移動軌跡 | 程式完成（斷線先存在車上，最多 60 點，連上補傳），等戶外 GPS 驗證 |
-| 協助手機轉送 | 實驗中（`ble-relay` 分支），未實測 |
+| 協助手機轉送 | 程式完成，平台端有測試；藍牙未實測（要 Android Chrome） |
+| 手機開儀表板 | 有；經 Cloudflare 通道，要登入碼，外部網址實測過 |
+| 遠端更新韌體 | 有；2026-12-21 用 Wi-Fi 更新成功（下載 32 秒，重開後 4 秒確認可用） |
 | App Inventor App | **沒做**；手機可以用 Telegram 按鈕控制 |
-| 低電量通知、睡眠省電、18650 電池 | **沒做**，硬體沒有量電池電壓的電路 |
-| LLM 產生語音包、惡搞語音 | 有；AI 寫、人挑選、燒錄進板子。不能遠端更新，換台詞要重新燒錄 |
+| 低電量通知、睡眠省電、18650 電池 | 只做了：顯示供電來源與已用時間、CPU 降頻。電量、深度睡眠、電池**沒做**（沒有量電壓的電路） |
+| LLM 產生語音包、惡搞語音 | 有；AI 寫、人挑選、燒錄進板子。換台詞可以用 `./flash.sh --ota` 遠端更新 |
 | 裝上實車測試、展示影片 | **沒做** |
 
 簡報要把「沒做」列為未來工作，不要寫成已完成。

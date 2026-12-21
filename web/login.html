@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-Hant-TW" data-theme="forest">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登入｜ScootGuard</title>
+<meta name="theme-color" content="#f5f7f2">
+<meta name="robots" content="noindex">
+</head>
+<body>
+<main class="relay">
+  <h1>ScootGuard 儀表板</h1>
+  <p class="sub">輸入登入碼。登入碼在平台電腦的終端機，或電腦上儀表板的「系統」頁。這支手機之後會記住，30 天內不用再輸入。</p>
+  <form class="card" id="f">
+    <label for="code" class="lbl">登入碼（8 位數字）</label>
+    <input id="code" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required>
+    <p id="msg" class="detail" role="status" aria-live="polite"></p>
+    <button class="btn" type="submit">登入</button>
+  </form>
+  <p class="sub">只是要幫忙轉送？請改開 <a href="/relay">幫忙轉送</a>，不用登入。</p>
+</main>
+<script type="module" src="/src/login/main.ts"></script>
+</body>
+</html>

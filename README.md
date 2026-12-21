@@ -15,6 +15,20 @@ ESP32-S3 節點 ──Wi-Fi/HTTP──▶ oneM2M IN-CSE（ACME CSE）──訂�
 
 警報服務同時提供網頁：`http://127.0.0.1:8088`（首頁）和 `/app`（儀表板）。網頁的指令寫進 oneM2M 的 `commands` container，節點每 2 秒讀一次，做完把指令編號放進下一筆 `status` 回報。
 
+### 對外連線（手機）
+
+| 埠 | 綁在 | 給誰 | 說明 |
+|---|---|---|---|
+| 8080 | 區網 | 節點 | oneM2M CSE，要權杖 |
+| 8088 | 127.0.0.1 | 這台電腦 | 儀表板，不對外 |
+| 8091 | 127.0.0.1，經 Cloudflare 臨時通道對外 | 手機 | `/relay` 轉送網頁（不用登入）；`/app` 儀表板（要登入碼） |
+| 8092 | 區網 | 節點 | 遠端更新下載韌體，要權杖 |
+
+- **Cloudflare 臨時通道**：`start.sh` 自動開（要先 `brew install cloudflared`），網址每次啟動都會換，顯示在終端機和儀表板「系統」頁。
+- **手機開儀表板**：打開「通道網址/app」，輸入登入碼（8 位數字，每次啟動平台重新產生，只顯示在電腦上）。登入後 30 天內不用再輸入。輸錯 5 次鎖 10 分鐘。Cookie 是 HttpOnly、Secure、SameSite=Strict，POST 還會檢查 Origin。
+- **手機轉送**：車子沒網路時，別人的 Android Chrome 打開「通道網址/relay」，用藍牙讀車子的加密封包（AES-128-GCM，金鑰由權杖導出），送到平台，再把指令帶回車子。幫忙的人看不到內容，也改不了。平台記住每次開機的最大封包編號，重放舊封包無效；車子只執行編號比上次大的指令。iPhone 的瀏覽器不支援 Web Bluetooth。
+- **遠端更新**：`./flash.sh --ota` 編譯後請車子用 Wi-Fi 下載（`ota:<sha256>:<大小>` 指令），邊下載邊驗 SHA-256。新版開機 120 秒內沒連上平台，會自動退回舊版。韌體檔含 Wi-Fi 密碼和權杖，只放在 8092 且要權杖，不能公開。
+
 ## 資料夾
 
 | 資料夾 | 內容 |
@@ -52,7 +66,7 @@ ESP32-S3 節點 ──Wi-Fi/HTTP──▶ oneM2M IN-CSE（ACME CSE）──訂�
 arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,CDCOnBoot=cdc,USBMode=hwcdc,PartitionScheme=app3M_fat9M_16MB" ScootGuard_Node
 ```
 
-序列埠（115200）指令：`t` 模擬警報、`f` 找車語音、`a` 切換上鎖、`p` 配對手機、`m` 顯示搖晃幅度 10 秒、`s` 狀態、`g` GPS 狀態與地圖連結、`w` 掃描 Wi-Fi、`h` 測試連線、`v` 喇叭檢查
+序列埠（115200）指令：`o` 假裝沒網路（切換）、`t` 模擬警報、`f` 找車語音、`a` 切換上鎖、`p` 配對手機、`m` 顯示搖晃幅度 10 秒、`s` 狀態、`g` GPS 狀態與地圖連結、`w` 掃描 Wi-Fi、`h` 測試連線、`v` 喇叭檢查
 
 ### 上鎖與搖晃判斷
 
@@ -116,6 +130,7 @@ cd web && npm install && npm run build
 ## 展示用腳本
 
 ```bash
-./flash.sh      # 改過 secrets.h 後重新燒錄
+./flash.sh      # 改過 secrets.h 後重新燒錄（板子接 USB）
+./flash.sh --ota   # 不接線：請車子用 Wi-Fi 下載新韌體（平台要開著）
 ./test.sh       # 觸發一次警報並顯示板子回應（s 狀態、f 找車、w 掃描 Wi-Fi、h 測連線）
 ```

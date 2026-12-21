@@ -3,6 +3,8 @@
 // 流程：上鎖後才偵測 → MPU6050 看搖晃幅度 → 兩段式判斷 → 播放嚇阻語音 → 送 contentInstance 到 oneM2M IN-CSE
 //       每 2 秒回報一次狀態（GPS、傾斜、震動曲線），並讀取網頁下的指令（commands container）
 // 手機當鑰匙：走遠自動上鎖、靠近自動解鎖（phone_key.h）；判斷邏輯在 logic.h
+// 沒網路時：任何手機開「幫忙轉送」網頁，用藍牙把加密的事件和狀態帶到平台、把指令帶回來（relay_crypto.h）
+// 遠端更新：平台送 ota 指令，板子用 Wi-Fi 下載新韌體；新版連不上平台 2 分鐘就自動退回舊版
 // 序列埠 115200：t = 模擬警報，f = 找車語音，a = 切換上鎖，p = 配對手機，m = 看搖晃幅度 10 秒，s = 狀態，g = GPS
 
 #include <WiFi.h>
@@ -16,6 +18,9 @@
 #include "voice_styles.h"
 #include "logic.h"
 #include "phone_key.h"
+#include "relay_crypto.h"
+#include <Update.h>
+#include <esp_ota_ops.h>
 #if __has_include("cse_token.h")
 #include "cse_token.h"             // flash.sh 自動產生：和平台共用的權杖，沒有它平台會回 401
 #else
@@ -38,6 +43,13 @@ const bool     QUIET_WHEN_OFFLINE = true;  // 設定了 Wi-Fi 但完全沒連線
 
 const char *AE_NAME = "ScootGuard-Node-01";
 const char *ORIGIN  = "CScootGuardNode01";
+#if __has_include("fw_version.h")
+#include "fw_version.h"            // flash.sh 每次編譯都會寫新的時間
+#else
+#define FW_BUILD __DATE__ " " __TIME__
+#endif
+const char *FW_VERSION = FW_BUILD;  // 網頁看得到，用來確認遠端更新有沒有換成新版
+const int   OTA_PORT = 8092;                        // 平台放新韌體的地方（只在同一個 Wi-Fi）
 
 I2SClass i2s;
 volatile uint32_t lastEdgeMs = 0;   // SW-420：只在 MPU6050 讀不到時備用
@@ -83,7 +95,20 @@ int alarmLevel = 0;
 
 // 斷線時暫存的事件
 String queue[20];
+uint32_t queueSeq[20];            // 每筆的 seq，手機轉送時用來確認是哪一筆送到了
 int qn = 0;
+
+// 手機轉送
+RelayCrypto relayBox;
+uint32_t bootId = 0, relayCtr = 0, relayOkMs = 0;
+uint64_t lastCmdNum = 0;           // 執行過最大的指令編號（存在快閃記憶體），舊指令被重送也不會再執行
+bool netOff = false;               // 展示用：假裝沒網路（序列埠 o 或網頁指令 net_off）
+bool relayActive() { return relayOkMs && millis() - relayOkMs < 60000; }
+
+// 供電：接電腦時電腦會和板子通訊；行動電源或充電器只有供電
+bool onPc = false; uint32_t usbPowerSince = 0;
+String otaNote = "";               // 最近一次遠端更新的結果
+bool otaChecked = false;
 
 // ---------- 語音 ----------
 // 標準語音是 16 位元；AI 寫的台詞用 8 位元 μ-law 存，播放時還原
@@ -334,20 +359,27 @@ bool sendCin(const char *container, const String &con) {
 }
 bool sendEvent(const String &con) { return sendCin("events", con); }
 
+// 狀態 JSON；compact 給手機轉送用（藍牙一次最多 512 bytes），拿掉比較不重要的欄位
+String statusJson(bool compact) {
+  String mot;
+  if (!compact) { for (int i = 0; i < motN; i++) { if (i) mot += ","; mot += String(motBuf[i], 2); } motN = 0; }
+  String j = String("{\"armed\":") + (armed ? "true" : "false") + ",\"tilt_deg\":" + (mpuOk ? String(tiltDeg(), 0) : String("-1")) +
+             ",\"queued\":" + qn + ",\"last_cmd\":\"" + lastCmd + "\",\"sens\":" + sens + ",\"vol\":" + vol + ",\"style\":" + style +
+             ",\"auto\":" + (autoOn ? "true" : "false") + ",\"lock_by\":\"" + lockBy + "\"" +
+             ",\"phone\":\"" + (phone.isPairing() ? "pairing" : !phone.paired() ? "none" : phone.present() ? "near" : "away") + "\"" +
+             ",\"power\":\"" + (onPc ? "pc" : "usb") + "\",\"power_min\":" + ((millis() - usbPowerSince) / 60000) +
+             ",\"helpers\":" + phone.helpers() + ",\"net_off\":" + (netOff ? "true" : "false") + ",\"uptime_s\":" + (millis() / 1000);
+  if (compact) return j + ",\"gps_fix\":" + (gps.fix ? "true" : "false") + (gps.fixMs ? ",\"lat\":" + String(gps.lat, 6) + ",\"lon\":" + String(gps.lon, 6) : String("")) + "}";
+  return j + "," + gpsJson() + ",\"rssi\":" + WiFi.RSSI() + ",\"mot\":[" + mot + "],\"thr\":" + String(SENS_G[sens], 2) +
+         ",\"night\":" + (night ? "true" : "false") + ",\"tracking\":" + (track.on ? "true" : "false") +
+         ",\"phone_rssi\":" + (phone.present() ? String(phone.rssi(), 0) : String("null")) +
+         ",\"fw\":\"" + FW_VERSION + "\",\"ota\":\"" + otaNote + "\",\"cpu_mhz\":" + getCpuFrequencyMhz() + "}";
+}
+
 // 定期狀態：每 2 秒一筆，只在有連線時送，不暫存（舊狀態沒意義）
 void sendStatus() {
   if (!online()) return;
-  String mot;
-  for (int i = 0; i < motN; i++) { if (i) mot += ","; mot += String(motBuf[i], 2); }
-  motN = 0;
-  String con = String("{\"armed\":") + (armed ? "true" : "false") + "," + gpsJson() +
-               ",\"tilt_deg\":" + (mpuOk ? String(tiltDeg(), 0) : String("-1")) + ",\"queued\":" + qn +
-               ",\"rssi\":" + WiFi.RSSI() + ",\"last_cmd\":\"" + lastCmd + "\",\"mot\":[" + mot + "],\"thr\":" + String(SENS_G[sens], 2) +
-               ",\"night\":" + (night ? "true" : "false") + ",\"sens\":" + sens + ",\"vol\":" + vol + ",\"style\":" + style + ",\"tracking\":" + (track.on ? "true" : "false") + ",\"auto\":" + (autoOn ? "true" : "false") + ",\"lock_by\":\"" + lockBy + "\"" +
-               ",\"phone\":\"" + (phone.isPairing() ? "pairing" : !phone.paired() ? "none" : phone.present() ? "near" : "away") + "\"" +
-               ",\"phone_rssi\":" + (phone.present() ? String(phone.rssi(), 0) : String("null")) +
-               ",\"uptime_s\":" + (millis() / 1000) + "}";
-  sendCin("status", con);
+  sendCin("status", statusJson(false));
 }
 
 // 移動軌跡：有連線才送，送成功才清掉；斷線期間的點會留著，連上後一次補傳
@@ -360,13 +392,21 @@ void sendTrack() {
   if (sendCin("location", con + "]}")) track.n = 0;
 }
 
-bool online() { return wifiConfigured && WiFi.status() == WL_CONNECTED && cseReady; }
+bool online() { return wifiConfigured && !netOff && WiFi.status() == WL_CONNECTED && cseReady; }
+
+void popQueue() {
+  for (int i = 1; i < qn; i++) { queue[i - 1] = queue[i]; queueSeq[i - 1] = queueSeq[i]; }
+  if (qn) qn--;
+}
+void pushQueue(const String &con) {
+  if (qn >= 20) popQueue();          // 滿了丟掉最舊的
+  queue[qn] = con; queueSeq[qn] = seq; qn++;
+}
 
 void flushQueue() {
   while (qn > 0 && online()) {
     if (!sendEvent(queue[0])) break;
-    for (int i = 1; i < qn; i++) queue[i - 1] = queue[i];
-    qn--;
+    popQueue();
   }
 }
 
@@ -381,7 +421,7 @@ void raiseEvent(const char *type, int level, float durS, int bursts) {
   Serial.printf("[事件 #%lu] %s\n", (unsigned long)seq, con.c_str());
 
   bool isAlarm = level >= 2;
-  bool canSpeak = !wifiConfigured || online() || !QUIET_WHEN_OFFLINE;
+  bool canSpeak = !wifiConfigured || online() || relayActive() || !QUIET_WHEN_OFFLINE;
   if (isAlarm && canSpeak) {
     digitalWrite(PIN_LED, HIGH);
     playWarning(alarmLevel);
@@ -392,10 +432,10 @@ void raiseEvent(const char *type, int level, float durS, int bursts) {
 
   if (online()) {
     flushQueue();
-    if (!sendEvent(con) && qn < 20) queue[qn++] = con;
-  } else if (wifiConfigured && qn < 20) {
-    queue[qn++] = con;
-    Serial.printf("  暫存中（%d 筆）\n", qn);
+    if (!sendEvent(con)) pushQueue(con);
+  } else {
+    pushQueue(con);
+    Serial.printf("  暫存中（%d 筆），等 Wi-Fi 或手機轉送\n", qn);
   }
 }
 
@@ -464,18 +504,12 @@ void setLock(bool on, const char *by) {
 // ---------- 網頁指令 ----------
 void findMe() { digitalWrite(PIN_LED, HIGH); PLAY(VOICE_FIND); digitalWrite(PIN_LED, LOW); }
 
-// 指令格式「動作 編號」，例如 "find 1734758123"
-void pollCommands() {
-  if (!online()) return;
-  String con;
-  int code = m2mLatest("commands", con);
-  if (code != 200 && code != 404) return;
-  int sp = con.indexOf(' ');
-  String act = con.substring(0, max(sp, 0)), id = con.substring(sp + 1);
-  if (!cmdPrimed) { cmdPrimed = true; lastCmd = id; return; }
-  if (sp < 1 || id == lastCmd) return;
+// 指令格式「動作 編號」，例如 "find 1734758123"；編號是平台的毫秒時間，越新越大
+void runCommand(const String &act, const String &id) {
+  uint64_t num = strtoull(id.c_str(), nullptr, 10);
+  if (num > lastCmdNum) { lastCmdNum = num; prefs.putULong64("lcmd", num); }
   lastCmd = id;
-  Serial.printf("[指令] %s\n", con.c_str());
+  Serial.printf("[指令] %s %s\n", act.c_str(), id.c_str());
   if (act == "find") findMe();
   else if (act == "arm") setLock(true, "manual");
   else if (act == "disarm") setLock(false, "manual");
@@ -487,7 +521,116 @@ void pollCommands() {
   else if (act.startsWith("vol_")) { vol = constrain(act.substring(4).toInt(), 0, 2); prefs.putInt("vol", vol); PLAY(VOICE_FIND); }
   else if (act.startsWith("style_")) { style = constrain(act.substring(6).toInt(), 0, 2); prefs.putInt("style", style); sendStatus(); playWarning(1); }
   else if (act == "test") triggerAlarm("test", 0, 0);
+  else if (act == "net_off" || act == "net_on") setNetOff(act == "net_off");
+  else if (act.startsWith("ota:")) { sendStatus(); doOta(act); }
   sendStatus();
+}
+
+void pollCommands() {
+  if (!online()) return;
+  String con;
+  int code = m2mLatest("commands", con);
+  if (code != 200 && code != 404) return;
+  int sp = con.indexOf(' ');
+  String act = con.substring(0, max(sp, 0)), id = con.substring(sp + 1);
+  if (!cmdPrimed) { cmdPrimed = true; lastCmd = id; return; }
+  if (sp < 1 || id == lastCmd) return;
+  if (strtoull(id.c_str(), nullptr, 10) <= lastCmdNum) { lastCmd = id; return; }   // 已經從手機轉送執行過
+  runCommand(act, id);
+}
+
+// 展示用：假裝沒網路。之後只能靠手機轉送收到 net_on，或序列埠輸入 o
+void setNetOff(bool off) {
+  netOff = off;
+  Serial.printf("[網路] %s\n", off ? "假裝沒網路：只暫存，等手機轉送" : "恢復網路");
+  if (off) { cseReady = false; WiFi.disconnect(); }
+}
+
+// ---------- 手機轉送 ----------
+// 每秒更新一次 UP：有暫存的事件就給最舊那筆，沒有就給精簡狀態；手機寫回來的 DOWN 帶著「收到第幾筆」和指令
+void relayTick() {
+  static uint8_t pkt[512];
+  static char plain[480];
+  size_t n = 0;
+  if (phone.takeInbox(pkt, n)) {
+    int m = relayBox.open(pkt, n, plain, sizeof(plain));
+    if (m < 0) Serial.println("[轉送] 收到的封包驗證失敗，丟掉");
+    else {
+      relayOkMs = millis();
+      String d = String(plain);
+      auto num = [&](const char *k) -> uint64_t { int i = d.indexOf(String("\"") + k + "\":"); return i < 0 ? 0 : strtoull(d.c_str() + i + strlen(k) + 3, nullptr, 10); };
+      if (num("b") == bootId && qn && num("ack") == queueSeq[0]) { popQueue(); Serial.printf("[轉送] 事件已送到平台，剩 %d 筆\n", qn); }
+      int c = d.indexOf("\"c\":\"");
+      if (c >= 0) {
+        String cmd = d.substring(c + 5, d.indexOf('"', c + 5));
+        int sp = cmd.indexOf(' ');
+        String act = cmd.substring(0, max(sp, 0)), id = cmd.substring(sp + 1);
+        if (sp > 0 && strtoull(id.c_str(), nullptr, 10) > lastCmdNum) runCommand(act, id);
+      }
+    }
+  }
+  static uint32_t last = 0;
+  if (millis() - last < 1000) return;
+  last = millis();
+  String body = qn ? String("{\"k\":\"e\",\"b\":") + bootId + ",\"n\":" + queueSeq[0] + ",\"e\":" + queue[0] + "}"
+                   : String("{\"k\":\"s\",\"b\":") + bootId + ",\"n\":" + (++relayCtr) + ",\"s\":" + statusJson(true) + "}";
+  if (body.length() + RelayCrypto::OVERHEAD > sizeof(pkt)) { Serial.printf("[轉送] 資料太長（%d bytes），略過\n", body.length()); return; }
+  size_t len = relayBox.seal((const uint8_t *)body.c_str(), body.length(), pkt);
+  if (len) phone.setUp(pkt, len);
+}
+
+// ---------- 遠端更新 ----------
+// 指令 "ota:<SHA-256>:<大小>"：從平台電腦的 8092 埠下載，邊寫邊算雜湊，對了才換版本並重開
+void doOta(const String &act) {
+  int a = act.indexOf(':'), b = act.indexOf(':', a + 1);
+  String want = act.substring(a + 1, b); want.toLowerCase();
+  size_t size = act.substring(b + 1).toInt();
+  auto fail = [&](const String &why) { otaNote = why; Serial.printf("[更新] 失敗：%s\n", why.c_str()); Update.abort(); };
+  if (want.length() != 64 || size < 100000) return fail("指令格式不對");
+  if (WiFi.status() != WL_CONNECTED) return fail("沒有 Wi-Fi");
+  Serial.printf("[更新] 下載新韌體 %u bytes…\n", (unsigned)size);
+  HTTPClient http;
+  http.setTimeout(15000);
+  http.begin(String("http://") + cseHost + ":" + OTA_PORT + "/fw.bin");
+  http.addHeader("Authorization", "Bearer " CSE_TOKEN);
+  int code = http.GET();
+  if (code != 200 || (size_t)http.getSize() != size) { http.end(); return fail(String("下載失敗（HTTP ") + code + "）"); }
+  if (!Update.begin(size, U_FLASH)) { http.end(); return fail("空間不夠"); }
+  Sha256Stream h; h.begin();
+  NetworkClient *st = http.getStreamPtr();
+  static uint8_t buf[2048];
+  size_t got = 0; uint32_t t0 = millis(), lastData = millis();
+  digitalWrite(PIN_LED, HIGH);
+  while (got < size && millis() - lastData < 15000) {
+    int k = st->readBytes(buf, min(sizeof(buf), size - got));
+    if (k <= 0) { delay(5); continue; }
+    lastData = millis();
+    h.update(buf, k);
+    if (Update.write(buf, k) != (size_t)k) break;
+    got += k;
+  }
+  digitalWrite(PIN_LED, LOW);
+  http.end();
+  char hex[65]; h.hex(hex);
+  if (got != size) return fail("下載中斷");
+  if (want != hex) return fail("檔案驗證不符");
+  if (!Update.end(true)) return fail(String("寫入失敗 ") + Update.errorString());
+  otaNote = String("已下載（") + (millis() - t0) / 1000 + " 秒），重新開機";
+  Serial.printf("[更新] %s\n", otaNote.c_str());
+  sendStatus();
+  delay(500);
+  ESP.restart();
+}
+
+// 新版開機後先不算數，連上平台才確認；2 分鐘還連不上就退回舊版
+extern "C" bool verifyRollbackLater() { return true; }   // 要用 C 的名字，才蓋得過 core 內建的版本
+void checkOtaHealth() {
+  if (otaChecked) return;
+  esp_ota_img_states_t st;
+  bool pending = esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY;
+  if (!pending) { otaChecked = true; return; }
+  if (cseReady) { esp_ota_mark_app_valid_cancel_rollback(); otaChecked = true; otaNote = "新版本已確認可用"; Serial.println("[更新] 新版本連上平台，確認可用"); }
+  else if (millis() > 120000) { Serial.println("[更新] 新版本 2 分鐘連不上平台，退回舊版"); esp_ota_mark_app_invalid_rollback_and_reboot(); }
 }
 
 // ---------- Wi-Fi ----------
@@ -502,7 +645,7 @@ void beginWifi() {
 }
 
 void connectWifi(uint32_t waitMs) {
-  if (!wifiConfigured) return;
+  if (!wifiConfigured || netOff) return;
   if (WiFi.status() != WL_CONNECTED) {
     beginWifi();
     uint32_t t = millis();
@@ -518,6 +661,10 @@ void setup() {
   Serial.begin(115200);
   delay(1200);
   Serial.println("\n=== ScootGuard 節點 ===");
+  setCpuFrequencyMhz(80);             // 輕度省電：240 → 80 MHz，Wi-Fi 和藍牙最低需要 80
+  Serial.printf("韌體版本 %s｜CPU %lu MHz\n", FW_VERSION, (unsigned long)getCpuFrequencyMhz());
+  bootId = esp_random() & 0x7fffffff;
+  if (!relayBox.begin(CSE_TOKEN)) Serial.println("轉送加密啟動失敗");
   pinMode(PIN_LED, OUTPUT);
   pinMode(PIN_AMP_SD, OUTPUT);
   pinMode(PIN_VIB, INPUT);
@@ -538,6 +685,7 @@ void setup() {
   sens = constrain(prefs.getInt("sens", 1), 0, 2);
   vol = constrain(prefs.getInt("vol", 2), 0, 2);
   style = constrain(prefs.getInt("style", 0), 0, 2);
+  lastCmdNum = prefs.getULong64("lcmd", 0);
   xTaskCreatePinnedToCore(motionTask, "motion", 4096, nullptr, 3, nullptr, 1);
 
   Serial1.setRxBufferSize(2048);  // 播語音時會卡住幾秒，緩衝區大一點才不會漏掉 NMEA
@@ -567,11 +715,16 @@ void setup() {
 void loop() {
   uint32_t now = millis();
   pollGps();
+  relayTick();
+  checkOtaHealth();
+  bool pc = HWCDC::isPlugged();                 // 供電來源：換了就重新算時間
+  if (pc != onPc) { onPc = pc; usbPowerSince = now; }
 
   if (Serial.available()) {
     char c = Serial.read();
     if (c == 't') triggerAlarm("test", 0, 0);
     if (c == 'f') findMe();
+    if (c == 'o') setNetOff(!netOff);
     if (c == 'a') setLock(!armed, "manual");
     if (c == 'v') { Serial.printf("上次重開機原因代碼 %d（1 上電、3 軟體、4 當機、9 電壓不足）｜開機 %lu 秒\n", (int)esp_reset_reason(), millis() / 1000); speakerTest(); }
     if (c == 'p') { phone.openPairing(); Serial.println("60 秒內，到手機的「設定 → 藍牙」點 ScootGuard"); }

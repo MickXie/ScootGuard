@@ -38,6 +38,7 @@ const WORD: Partial<Record<Command, [IconName, string, string]>> = {
   arm: ["lock", "上鎖", "已上鎖，防盜啟動"],
   disarm: ["unlock", "解鎖", "已解鎖，現在碰車不會發出警報"],
   test: ["bell", "測試警報", "測試警報播完了，AI 正在寫通知"],
+  net_on: ["signal", "恢復網路", "車子恢復用 Wi-Fi 連線"],
 };
 /** 送出指令，等車子回報同一個編號；20 秒沒回報就當作失敗 */
 export async function runCommand(c: Command, alive: () => boolean = () => true) {
